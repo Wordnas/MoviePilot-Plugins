@@ -1,6 +1,6 @@
 {
   "HdskyDiceBetNaturalSelfUse": {
-    "name": "空论坛掷骰子(拟人·自用)",
+    "name": "空论坛掷骰子(自用版)",
     "description": "拟人化自动下注：抖动调度、开奖时间窗、进帖停顿、假浏览与短讯解耦；按 MoviePilot V3 规范迁移。",
     "labels": "HDSky,论坛,下注,拟人",
     "version": "2.0.0",

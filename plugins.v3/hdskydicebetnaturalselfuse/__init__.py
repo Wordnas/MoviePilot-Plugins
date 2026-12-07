@@ -22,9 +22,9 @@ from app.sdk.network import RequestUtils
 
 
 class HdskyDiceBetNaturalSelfUse(_PluginBase):
-    """HDSky 空论坛掷骰子拟人版（自用）：按 MoviePilot V3 规范迁移，保留拟人节奏与浏览路径。"""
+    """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，保留拟人节奏与浏览路径。"""
 
-    plugin_name = "空论坛掷骰子(拟人·自用)"
+    plugin_name = "空论坛掷骰子(自用版)"
     plugin_desc = "拟人化自动下注：抖动调度、开奖时间窗、进帖停顿、假浏览与短讯解耦"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
