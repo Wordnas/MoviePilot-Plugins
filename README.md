@@ -1,4 +1,4 @@
-# MoviePilot 插件仓库（自用）
+# MoviePilot 插件仓库
 
 个人自用的 MoviePilot 插件仓库，按官方 V3 插件规范组织。
 
