@@ -1,0 +1,15 @@
+{
+  "HdskyDiceBetNaturalSelfUse": {
+    "name": "空论坛掷骰子(拟人·自用)",
+    "description": "拟人化自动下注：抖动调度、开奖时间窗、进帖停顿、假浏览与短讯解耦；按 MoviePilot V3 规范迁移。",
+    "labels": "HDSky,论坛,下注,拟人",
+    "version": "2.0.0",
+    "icon": "random.png",
+    "author": "Wordnas",
+    "level": 2,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v2.0.0": "按 MoviePilot V3 规范迁移：SDK 稳定导入、目录与索引规范化；保留拟人调度、智能/倍投策略与详情页。"
+    }
+  }
+}
