@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日随机删除"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.2.0"
+    plugin_version = "2.3.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -499,7 +499,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "label": "本轮亏损止损(魔力)",
                                                                                                 "type": "number",
                                                                                                 "placeholder": "不填则不限制",
-                                                                                                "hint": "本轮盈亏 ≤ -该值停止下注，次日重置",
+                                                                                                "hint": "本轮亏损达该值停止；仅止损次日重置，休息时段暂停则延续",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -1594,26 +1594,46 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         logger.info(f"{self.LOG_TAG}已通知达上限停止 kind={kind} {current}/{limit}")
 
     def _ensure_martingale_day(self, state: Optional[dict] = None) -> dict:
-        """倍投状态按自然日隔离：跨日把金额/方向/连败/本轮盈亏全部重置为设置值。"""
+        """倍投状态跨日处理。
+        - 止损停注（halted_by_loss=True）：次日完整重置，与前日最后一笔无关；
+        - 休息时段暂停等正常跨日：延续整条倍投链（金额/方向/连败/本轮盈亏），仅更新日期。
+        """
         state = dict(state if state is not None else (self.get_data("martingale") or {}))
         today = self._today_str()
         if state.get("date") != today:
-            state = {
-                "date": today,
-                "side": self._martingale_start_side or "大",
-                "amount": self._bet_amount,
-                "loss_streak": 0,
-                "round_pl": 0,
-            }
+            if state.get("halted_by_loss"):
+                # 场景①：亏损触及止损而停注 → 次日按设置值重新开始
+                state = {
+                    "date": today,
+                    "side": self._martingale_start_side or "大",
+                    "amount": self._bet_amount,
+                    "loss_streak": 0,
+                    "round_pl": 0,
+                    "halted_by_loss": False,
+                }
+                logger.info(
+                    f"{self.LOG_TAG}倍投止损后次日重置：金额={self._bet_amount} "
+                    f"方向={self._martingale_start_side or '大'}，连败与本轮盈亏清零"
+                )
+            else:
+                # 场景②：休息时段暂停等正常跨日 → 延续，仅更新日期
+                state = dict(state)
+                state["date"] = today
+                state.setdefault("side", self._martingale_start_side or "大")
+                state.setdefault("amount", self._bet_amount)
+                state.setdefault("loss_streak", 0)
+                state.setdefault("round_pl", 0)
+                state["halted_by_loss"] = False
+                logger.info(
+                    f"{self.LOG_TAG}倍投跨日延续（非止损）：金额={state['amount']} "
+                    f"方向={state['side']} streak={state['loss_streak']} "
+                    f"本轮={int(state.get('round_pl') or 0):+d}"
+                )
             self.save_data("martingale", state)
-            logger.info(
-                f"{self.LOG_TAG}倍投跨日重置：金额={self._bet_amount} "
-                f"方向={self._martingale_start_side or '大'}，本轮盈亏清零"
-            )
         return state
 
     def _round_profit(self) -> int:
-        """本轮倍投累计盈亏；跨自然日视为新一轮，返回 0。"""
+        """本轮倍投累计盈亏；仅止损停注后跨日才归零，时段暂停跨日则延续。"""
         state = self._ensure_martingale_day()
         try:
             return int(state.get("round_pl") or 0)
@@ -1621,9 +1641,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return 0
 
     def _check_pl_stop(self) -> Optional[str]:
-        """本轮倍投亏损触及止损则停注；次日重置后自动恢复。"""
+        """本轮倍投亏损触及止损则停注并打标；只有止损才次日重置，时段暂停则延续。"""
         profit = self._round_profit()
         if self._stop_loss is not None and profit <= -abs(self._stop_loss):
+            # 打「止损停注」标记，跨日据此区分：仅此情形触发次日重置
+            st = dict(self.get_data("martingale") or {})
+            if not st.get("halted_by_loss"):
+                st["halted_by_loss"] = True
+                st["date"] = self._today_str()
+                self.save_data("martingale", st)
+                logger.info(f"{self.LOG_TAG}已打止损停注标记，次日将重置倍投")
             self._notify_pl_stop(profit, self._stop_loss)
             return f"已达本轮止损 {self._stop_loss}（本轮 {profit:+d}）"
         return None
@@ -1658,7 +1685,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"━━━━━━━━━━"
             ),
         )
-        logger.info(f"{self.LOG_TAG}已通知盈亏停注 kind={kind} current={current} limit={limit}")
+        logger.info(f"{self.LOG_TAG}已通知本轮止损 current={current} limit={limit}")
 
     # ------------------------------------------------------------------ #
     # 主流程
@@ -2632,6 +2659,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "amount": self._bet_amount,
                 "loss_streak": 0,
                 "round_pl": 0,
+                "halted_by_loss": False,
             }
             logger.info(
                 f"{self.LOG_TAG}倍投开出：{side}→换边{new_side}，金额回默认 {self._bet_amount} "
@@ -2645,6 +2673,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "amount": doubled,
                 "loss_streak": int(state.get("loss_streak") or 0) + 1,
                 "round_pl": round_pl,
+                "halted_by_loss": bool(state.get("halted_by_loss")),
             }
             logger.info(
                 f"{self.LOG_TAG}倍投未中：保持{side}，金额 {prev_amount}→{doubled} "
