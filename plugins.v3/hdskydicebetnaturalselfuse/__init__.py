@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.5.0"
+    plugin_version = "2.6.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1944,7 +1944,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     if acted:
                         return "；".join(acted) + f"；{low_msg}"
                     return low_msg
-                ok, msg = self._post_bet(topic["topic_id"], bet_type, amount)
+                ok, msg = self._post_bet(topic["topic_id"], bet_type, amount, topic=topic)
                 if ok:
                     record = {
                         "time": self._now_str(),
@@ -2150,8 +2150,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             headers=headers,
         ).post_res(url=url, data=data)
         if not res:
+            self._last_post_error = "无响应"
             logger.warning(f"{self.LOG_TAG}POST 无响应 {url}")
             return None
+        if res.status_code != 200:
+            self._last_post_error = f"HTTP {res.status_code}"
+            logger.warning(f"{self.LOG_TAG}POST 异常状态 {url}: {res.status_code}")
+            return None
+        self._last_post_error = ""
         text = res.text or ""
         logger.debug(f"{self.LOG_TAG}POST <= {url} status={res.status_code} bytes={len(text)}")
         self._last_referer = url
@@ -2511,14 +2517,41 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
         return posts
 
-    def _post_bet(self, topic_id: str, bet_type: str, amount: int) -> Tuple[bool, str]:
+    def _site_has_bet_topic_type(self, topic_id: str, bet_type: str) -> bool:
+        """从站点实际回帖复查是否已下注，防止网络失败重试造成重复下注。"""
+        try:
+            detail = self._fetch_topic_detail(topic_id, max_pages=2)
+        except Exception as e:
+            logger.debug(f"{self.LOG_TAG}复查下注状态失败: {e}")
+            return False
+        if not detail:
+            return False
+        for sb in detail.get("self_bets") or []:
+            if sb.get("bet_type") == bet_type:
+                return True
+        if detail.get("self_bet") and detail["self_bet"].get("bet_type") == bet_type:
+            return True
+        return False
+
+    def _post_bet(
+        self,
+        topic_id: str,
+        bet_type: str,
+        amount: int,
+        topic: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, str]:
+        # 发帖前二次校验时间窗：拟人延迟与网络往返可能已把窗口耗掉
+        if topic is not None and not self._topic_in_bet_window(topic):
+            return False, "已离开下注时间窗"
         body = f"{bet_type} {amount}"
         topic_path = (
             f"/forums.php?action=viewtopic&forumid={self.FORUM_ID}&topicid={topic_id}"
         )
         topic_url = urljoin(self.BASE_URL + "/", topic_path.lstrip("/"))
         # 回帖前再看一眼主题，Referer 指向帖内（更像人工）
-        self._get(topic_path, referer=self._last_referer)
+        if self._get(topic_path, referer=self._last_referer) is None:
+            logger.warning(f"{self.LOG_TAG}下注前预览主题失败 #{topic_id}，跳过发帖")
+            return False, "预览失败"
         self._human_pause(0.6, 2.2)
         html = self._post(
             "/forums.php?action=post",
@@ -2526,7 +2559,21 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             referer=topic_url,
         )
         if html is None:
-            return False, "请求失败"
+            # 网络层失败：先复查是否已下注，避免重试造成重复下注
+            reason = getattr(self, "_last_post_error", "") or "无响应"
+            self._human_pause(1.5, 3.0)
+            if self._site_has_bet_topic_type(topic_id, bet_type):
+                logger.info(f"{self.LOG_TAG}重试前确认已下注 #{topic_id} {bet_type}")
+                return True, "ok"
+            logger.warning(f"{self.LOG_TAG}下注请求失败({reason})，重试一次 #{topic_id}")
+            html = self._post(
+                "/forums.php?action=post",
+                data={"id": topic_id, "type": "reply", "body": body},
+                referer=topic_url,
+            )
+            if html is None:
+                reason = getattr(self, "_last_post_error", "") or reason
+                return False, f"请求失败（{reason}）"
         if "该页面必须在登录后才能访问" in html:
             return False, "Cookie 失效"
         # 成功后通常会跳回主题；再读一次确认对应类型是否出现
