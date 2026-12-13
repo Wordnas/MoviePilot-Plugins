@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.4.0"
+    plugin_version = "2.5.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -218,8 +218,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # 配置页 / 详情页
     # ------------------------------------------------------------------ #
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        version = getattr(settings, "VERSION_FLAG", "v1")
-        cron_field = "VCronField" if version == "v2" else "VTextField"
+        cron_field = "VTextField"  # V3 稳定前端：cron 文本输入
         site_options = [
             {"title": site.get("name"), "value": site.get("id")}
             for site in self._list_hdsky_sites()
@@ -968,7 +967,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
 
         draw_history = self.get_data("draw_history") or []
-        mg = self._ensure_martingale_day()
+        mg = self._ensure_martingale_day(persist=False)
         mg_text = (
             f"倍投状态：{mg.get('side') or self._martingale_start_side} "
             f"{mg.get('amount') or self._bet_amount}"
@@ -1593,10 +1592,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
         logger.info(f"{self.LOG_TAG}已通知达上限停止 kind={kind} {current}/{limit}")
 
-    def _ensure_martingale_day(self, state: Optional[dict] = None) -> dict:
+    def _ensure_martingale_day(self, state: Optional[dict] = None, persist: bool = True) -> dict:
         """倍投状态跨日处理。
         - 止损停注（halted_by_loss=True）：次日完整重置，与前日最后一笔无关；
         - 休息时段暂停等正常跨日：延续整条倍投链（金额/方向/连败/本轮盈亏），仅更新日期。
+        - persist=False：只读计算（详情页用），不写回数据。
         """
         state = dict(state if state is not None else (self.get_data("martingale") or {}))
         today = self._today_str()
@@ -1629,7 +1629,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     f"方向={state['side']} streak={state['loss_streak']} "
                     f"本轮={int(state.get('round_pl') or 0):+d}"
                 )
-            self.save_data("martingale", state)
+            if persist:
+                self.save_data("martingale", state)
         return state
 
     def _round_profit(self) -> int:
@@ -2260,7 +2261,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         """估算本轮提前拦截用的单注魔力（倍投取当前档，其它取默认金额）。"""
         mode = (self._bet_mode or "").lower()
         if mode == "martingale":
-            mg = self.get_data("martingale") or {}
+            mg = self._ensure_martingale_day()
             try:
                 return int(mg.get("amount") or self._bet_amount)
             except (TypeError, ValueError):
@@ -2761,11 +2762,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return "收件箱无评分短讯，今日跳过"
         total = len(ids)
         deleted = self._pm_delete(ids)
-        self.save_data("rating_pm_cleanup_date", today)
+        # 仅确认全部删除才写清理日期；未删净则下轮继续尝试，避免永久漏删
+        if deleted >= total:
+            self.save_data("rating_pm_cleanup_date", today)
+            msg = f"评分短讯 {total} 条：全部删除成功"
+        else:
+            msg = f"评分短讯 {total} 条：确认删除 {deleted} 条，剩余 {total - deleted} 条下轮重试"
         logger.info(
             f"{self.LOG_TAG}评分短讯清空 今日={today} 总数={total} 已删={deleted}"
         )
-        return f"评分短讯 {total} 条：全部删除，成功 {deleted}"
+        return msg
 
     def _list_inbox_rating_message_ids(self, max_pages: int = 5) -> List[str]:
         ids: List[str] = []
@@ -2816,10 +2822,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return ids
 
     def _pm_delete(self, message_ids: List[str]) -> int:
-        """直接删除短讯：action=moveordel + delete + messages[]。"""
+        """删除评分短讯（action=moveordel+delete+messages[]），复查后返回确认已删条数。"""
         if not message_ids:
             return 0
-        ok = 0
+        targets = {str(m) for m in message_ids}
         for i in range(0, len(message_ids), 40):
             batch = message_ids[i : i + 40]
             data: List[Tuple[str, str]] = [
@@ -2829,9 +2835,21 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             for mid in batch:
                 data.append(("messages[]", str(mid)))
             html = self._post("/messages.php", data)
-            if html is not None:
-                ok += len(batch)
-        return ok
+            if html is None:
+                logger.warning(f"{self.LOG_TAG}评分短讯删除批次无响应 数量={len(batch)}")
+                continue
+            if "该页面必须在登录后才能访问" in html or "<title>HDSky :: 登录" in html:
+                logger.error(f"{self.LOG_TAG}评分短讯删除失败：Cookie 已失效")
+                break
+        # 以复查为准：仍在收件箱的目标 ID 视为未删除
+        remaining = set(self._list_inbox_rating_message_ids(max_pages=8))
+        confirmed = len(targets - remaining)
+        if confirmed < len(targets):
+            logger.warning(
+                f"{self.LOG_TAG}评分短讯删除复查：目标{len(targets)}条 确认{confirmed}条 "
+                f"残留{len(targets - remaining)}条"
+            )
+        return confirmed
 
     # ------------------------------------------------------------------ #
     # 记录 / 同步 / 汇总
@@ -2885,7 +2903,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         history = self.get_data("history") or []
         history.append(record)
         # 清理过期
-        cutoff = (datetime.now() - timedelta(days=self._history_days)).strftime("%Y-%m-%d")
+        cutoff = (
+            datetime.now(tz=pytz.timezone(settings.TZ)) - timedelta(days=self._history_days)
+        ).strftime("%Y-%m-%d")
         history = [h for h in history if (h.get("date") or "") >= cutoff]
         self.save_data("history", history)
 
@@ -3071,12 +3091,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
         tickets_by_day = dict(self.get_data("tickets_by_day") or {})
         tickets_by_day[today] = count
-        cutoff = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
+        cutoff = (
+            datetime.now(tz=pytz.timezone(settings.TZ)) - timedelta(days=60)
+        ).strftime("%Y-%m-%d")
         tickets_by_day = {k: v for k, v in tickets_by_day.items() if k >= cutoff}
         self.save_data("tickets_by_day", tickets_by_day)
 
     def _summarize_pl(self, history: List[dict], period: str) -> Dict[str, Any]:
-        today = date.today()
+        today = datetime.now(tz=pytz.timezone(settings.TZ)).date()
         if period == "day":
             start = today
         elif period == "week":
