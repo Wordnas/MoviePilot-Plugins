@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日随机删除"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.1.0"
+    plugin_version = "2.2.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -74,7 +74,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _reply_interval = 30
     _max_daily_bets: Optional[int] = None
     _max_daily_tickets: Optional[int] = None
-    _stop_profit: Optional[int] = None
     _stop_loss: Optional[int] = None
     _martingale_start_side = "大"
     _auto_delete_rating_pm = True
@@ -109,7 +108,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._reply_interval = self._clamp_interval(config.get("reply_interval", 30))
         self._max_daily_bets = self._to_optional_int(config.get("max_daily_bets"))
         self._max_daily_tickets = self._to_optional_int(config.get("max_daily_tickets"))
-        self._stop_profit = self._to_optional_int(config.get("stop_profit"))
         self._stop_loss = self._to_optional_int(config.get("stop_loss"))
         side = (config.get("martingale_start_side") or "大").strip()
         self._martingale_start_side = side if side in ("大", "小") else "大"
@@ -497,31 +495,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                 {
                                                                                 "component": "VTextField",
                                                                                 "props": {
-                                                                                                "model": "stop_profit",
-                                                                                                "label": "今日盈利止盈(魔力)",
-                                                                                                "type": "number",
-                                                                                                "placeholder": "不填则不限制",
-                                                                                                "hint": "已结算盈亏 ≥ 该值停止下注，次日重置",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
                                                                                                 "model": "stop_loss",
-                                                                                                "label": "今日亏损止损(魔力)",
+                                                                                                "label": "本轮亏损止损(魔力)",
                                                                                                 "type": "number",
                                                                                                 "placeholder": "不填则不限制",
-                                                                                                "hint": "已结算盈亏 ≤ -该值停止下注，次日重置",
+                                                                                                "hint": "本轮盈亏 ≤ -该值停止下注，次日重置",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -862,7 +840,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "cron": "*/5 * * * *",
             "max_daily_bets": "",
             "max_daily_tickets": "",
-            "stop_profit": "",
             "stop_loss": "",
             "history_days": 90,
             "humanize": True,
@@ -991,10 +968,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
 
         draw_history = self.get_data("draw_history") or []
-        mg = self.get_data("martingale") or {}
+        mg = self._ensure_martingale_day()
         mg_text = (
             f"倍投状态：{mg.get('side') or self._martingale_start_side} "
             f"{mg.get('amount') or self._bet_amount}"
+            f"｜本轮 {int(mg.get('round_pl') or 0):+d}"
             if (self._bet_mode or "").lower() == "martingale" or mg
             else ""
         )
@@ -1116,19 +1094,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         "mdi-ticket-confirmation",
                     ),
                     self._metric_card(
-                        "止盈 / 止损",
-                        (
-                            f"+{self._stop_profit}"
-                            if self._stop_profit is not None
-                            else "—"
-                        )
-                        + " / "
-                        + (
-                            f"-{self._stop_loss}"
-                            if self._stop_loss is not None
-                            else "—"
-                        ),
-                        f"今日盈亏 {day_pl.get('profit', 0):+d}",
+                        "本轮止损",
+                        f"-{self._stop_loss}" if self._stop_loss is not None else "—",
+                        f"本轮盈亏 {self._round_profit():+d}",
                         "secondary",
                         "mdi-shield-check",
                     ),
@@ -1625,47 +1593,55 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
         logger.info(f"{self.LOG_TAG}已通知达上限停止 kind={kind} {current}/{limit}")
 
-    def _today_profit(self) -> int:
-        day_pl = self._summarize_pl(self.get_data("history") or [], "day")
+    def _ensure_martingale_day(self, state: Optional[dict] = None) -> dict:
+        """倍投状态按自然日隔离：跨日把金额/方向/连败/本轮盈亏全部重置为设置值。"""
+        state = dict(state if state is not None else (self.get_data("martingale") or {}))
+        today = self._today_str()
+        if state.get("date") != today:
+            state = {
+                "date": today,
+                "side": self._martingale_start_side or "大",
+                "amount": self._bet_amount,
+                "loss_streak": 0,
+                "round_pl": 0,
+            }
+            self.save_data("martingale", state)
+            logger.info(
+                f"{self.LOG_TAG}倍投跨日重置：金额={self._bet_amount} "
+                f"方向={self._martingale_start_side or '大'}，本轮盈亏清零"
+            )
+        return state
+
+    def _round_profit(self) -> int:
+        """本轮倍投累计盈亏；跨自然日视为新一轮，返回 0。"""
+        state = self._ensure_martingale_day()
         try:
-            return int(day_pl.get("profit") or 0)
+            return int(state.get("round_pl") or 0)
         except (TypeError, ValueError):
             return 0
 
     def _check_pl_stop(self) -> Optional[str]:
-        """今日盈亏触及止盈/止损则停止下注并通知。"""
-        profit = self._today_profit()
-        if self._stop_profit is not None and profit >= self._stop_profit:
-            self._notify_pl_stop("profit", profit, self._stop_profit)
-            return f"已达今日止盈 {self._stop_profit}（当前 {profit:+d}）"
+        """本轮倍投亏损触及止损则停注；次日重置后自动恢复。"""
+        profit = self._round_profit()
         if self._stop_loss is not None and profit <= -abs(self._stop_loss):
-            self._notify_pl_stop("loss", profit, self._stop_loss)
-            return f"已达今日止损 {self._stop_loss}（当前 {profit:+d}）"
+            self._notify_pl_stop(profit, self._stop_loss)
+            return f"已达本轮止损 {self._stop_loss}（本轮 {profit:+d}）"
         return None
 
-    def _notify_pl_stop(self, kind: str, current: int, limit: int):
-        """
-        因今日止盈/止损停止时通知。
-        kind: profit | loss；同一自然日每种原因只发一次。
-        """
+    def _notify_pl_stop(self, current: int, limit: int):
+        """因本轮亏损触及止损停止时通知；同一自然日只发一次。"""
         today = self._today_str()
         state = dict(self.get_data("limit_stop_notified") or {})
         if state.get("date") != today:
             state = {"date": today}
-        key = f"pl_{kind}"
-        if state.get(key):
+        if state.get("pl_loss"):
             return
-        state[key] = True
+        state["pl_loss"] = True
         self.save_data("limit_stop_notified", state)
 
-        if kind == "profit":
-            reason = "今日盈利已达止盈线"
-            detail = f"🎯 止盈线：+{limit}\n💰 今日盈亏：{current:+d}"
-            title = "【🎯 空论坛止盈停注】"
-        else:
-            reason = "今日亏损已达止损线"
-            detail = f"🛡️ 止损线：-{limit}\n💰 今日盈亏：{current:+d}"
-            title = "【🛡️ 空论坛止损停注】"
+        reason = "本轮亏损已达止损线"
+        detail = f"🛡️ 止损线：-{limit}\n💰 本轮盈亏：{current:+d}"
+        title = "【🛡️ 空论坛止损停注】"
 
         self._send_notification(
             title=title,
@@ -1678,7 +1654,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"{detail}\n"
                 f"💫 魔力值：{self._bonus_text()}\n"
                 f"━━━━━━━━━━\n"
-                f"ℹ️ 明日盈亏计数重置后将自动恢复\n"
+                f"ℹ️ 次日重置后自动恢复下注\n"
                 f"━━━━━━━━━━"
             ),
         )
@@ -1923,7 +1899,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     acted.append(f"达每日上限，停止后续多注@#{topic['topic_id']}")
                     break
                 if self._check_pl_stop():
-                    acted.append(f"达盈亏止损/止盈，停止后续多注@#{topic['topic_id']}")
+                    acted.append(f"达本轮止损，停止后续多注@#{topic['topic_id']}")
                     break
                 if idx > 0 and self._reply_interval > 0:
                     wait_s = self._jittered_reply_interval()
@@ -2606,7 +2582,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
 
     def _martingale_resolve_plans(self) -> List[Tuple[str, int]]:
-        state = dict(self.get_data("martingale") or {})
+        state = self._ensure_martingale_day()
         side = state.get("side") or self._martingale_start_side or "大"
         if side not in self.BET_SIDES:
             side = "大"
@@ -2616,15 +2592,24 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         amount = self._clamp_amount(amount)
         # 持久化，便于详情页展示
         if state.get("side") != side or state.get("amount") != amount:
-            state.update({"side": side, "amount": amount, "loss_streak": int(state.get("loss_streak") or 0)})
+            state.update({
+                "date": self._today_str(),
+                "side": side,
+                "amount": amount,
+                "loss_streak": int(state.get("loss_streak") or 0),
+                "round_pl": int(state.get("round_pl") or 0),
+            })
             self.save_data("martingale", state)
-        logger.info(f"{self.LOG_TAG}倍投计划={side} {amount} streak={state.get('loss_streak', 0)}")
+        logger.info(
+            f"{self.LOG_TAG}倍投计划={side} {amount} "
+            f"streak={state.get('loss_streak', 0)} 本轮={int(state.get('round_pl') or 0):+d}"
+        )
         return [(side, amount)]
 
     def _update_martingale_after_settle(self, item: Dict[str, Any]):
         if (item.get("mode") or "").lower() != "martingale":
             return
-        state = dict(self.get_data("martingale") or {})
+        state = self._ensure_martingale_day()
         side = item.get("bet_type") or state.get("side") or self._martingale_start_side or "大"
         if side not in self.BET_SIDES:
             side = "大"
@@ -2633,27 +2618,37 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             prev_amount = int(item.get("amount") or self._bet_amount)
         except (TypeError, ValueError):
             return
+        try:
+            round_pl = int(state.get("round_pl") or 0) + profit
+        except (TypeError, ValueError):
+            round_pl = profit
+        day = self._today_str()
         if profit > 0:
-            # 开出（猜中）后换另一侧，金额回默认
+            # 开出即结束本轮：本轮盈亏清零，下一局视为新一轮开始
             new_side = "小" if side == "大" else "大"
             new_state = {
+                "date": day,
                 "side": new_side,
                 "amount": self._bet_amount,
                 "loss_streak": 0,
+                "round_pl": 0,
             }
             logger.info(
-                f"{self.LOG_TAG}倍投开出：{side}→换边{new_side}，金额回默认 {self._bet_amount}"
+                f"{self.LOG_TAG}倍投开出：{side}→换边{new_side}，金额回默认 {self._bet_amount} "
+                f"本轮盈亏={round_pl:+d}→清零开新一轮"
             )
         else:
             doubled = self._clamp_amount(prev_amount * 2)
             new_state = {
+                "date": day,
                 "side": side,
                 "amount": doubled,
                 "loss_streak": int(state.get("loss_streak") or 0) + 1,
+                "round_pl": round_pl,
             }
             logger.info(
                 f"{self.LOG_TAG}倍投未中：保持{side}，金额 {prev_amount}→{doubled} "
-                f"streak={new_state['loss_streak']}"
+                f"streak={new_state['loss_streak']} 本轮盈亏={round_pl:+d}"
             )
         self.save_data("martingale", new_state)
 
