@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.7.0"
+    plugin_version = "2.7.1"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -82,8 +82,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _humanize = True
     _scan_jitter_sec = 90
     _bet_before_draw_min = 8
-    _bet_before_draw_max = 25
-    DRAW_CYCLE_MAX_MIN = 11
+    _bet_before_draw_max = 10
+    DRAW_CYCLE_MAX_MIN = 10
     _pre_bet_delay_min = 8
     _pre_bet_delay_max = 45
     _reply_jitter_ratio = 0.4
@@ -119,7 +119,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._bet_before_draw_min = max(0, int(config.get("bet_before_draw_min") or 8))
         self._bet_before_draw_max = max(
             self._bet_before_draw_min,
-            int(config.get("bet_before_draw_max") or 25),
+            int(config.get("bet_before_draw_max") or 10),
         )
         self._pre_bet_delay_min = max(0, int(config.get("pre_bet_delay_min") or 8))
         self._pre_bet_delay_max = max(
@@ -683,7 +683,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "props": {
                                                                                                 "model": "bet_before_draw_min",
                                                                                                 "label": "最早距开奖(分钟)",
-                                                                                                "type": "number"
+                                                                                                "type": "number",
+                                                                                                "max": 10,
+                                                                                                "hint": "发帖下限距开奖分钟数；选题时会自动预留拟人延迟缓冲",
+                                                                                                "persistent-hint": True
                                                                                 }
                                                                 }
                                                 ]
@@ -700,7 +703,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "props": {
                                                                                                 "model": "bet_before_draw_max",
                                                                                                 "label": "最晚距开奖(分钟)",
-                                                                                                "type": "number"
+                                                                                                "type": "number",
+                                                                                                "max": 10,
+                                                                                                "hint": "站点倒计时约10分钟，实际有效上限固定10分钟（填更大无效）",
+                                                                                                "persistent-hint": True
                                                                                 }
                                                                 }
                                                 ]
@@ -847,7 +853,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "scan_jitter_sec": 90,
             "idle_hours": "2-7",
             "bet_before_draw_min": 8,
-            "bet_before_draw_max": 25,
+            "bet_before_draw_max": 10,
             "pre_bet_delay_min": 8,
             "pre_bet_delay_max": 45,
             "skip_bet_prob": 0.15,
