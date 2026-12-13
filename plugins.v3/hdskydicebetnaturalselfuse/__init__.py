@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.6.0"
+    plugin_version = "2.7.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -83,6 +83,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _scan_jitter_sec = 90
     _bet_before_draw_min = 8
     _bet_before_draw_max = 25
+    DRAW_CYCLE_MAX_MIN = 11
     _pre_bet_delay_min = 8
     _pre_bet_delay_max = 45
     _reply_jitter_ratio = 0.4
@@ -1707,7 +1708,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"{self.LOG_TAG}配置: mode={self._bet_mode} "
                 f"bet_amount={self._bet_amount} "
                 f"interval={self._reply_interval}s humanize={self._humanize} "
-                f"window={self._bet_before_draw_min}-{self._bet_before_draw_max}m "
+                f"window=sel[{self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0:.1f},"
+                f"{self._effective_draw_max_min():g}] bet[{self._bet_before_draw_min},"
+                f"{self._effective_draw_max_min():g}]m "
                 f"martingale_side={self._martingale_start_side} "
                 f"auto_del_pm={self._auto_delete_rating_pm} "
                 f"site_id={self._site_id} cron={self._cron} 下次周期≈{next_run}"
@@ -1796,12 +1799,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._refresh_draw_history(topics)
         open_topics = [t for t in topics if t.get("open")]
         if self._humanize:
-            open_topics = [t for t in open_topics if self._topic_in_bet_window(t)]
+            open_topics = [t for t in open_topics if self._topic_in_select_window(t)]
         logger.info(
             f"{self.LOG_TAG}论坛主题: 解析={len(topics)}，可下注={len(open_topics)}，"
             f"已开奖={sum(1 for t in topics if t.get('result'))}"
             + (
-                f"，时间窗={self._bet_before_draw_min}-{self._bet_before_draw_max}分"
+                f"，选题窗={self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0:.1f}"
+                f"-{self._effective_draw_max_min():g}分 "
+                f"发帖窗={self._bet_before_draw_min}-{self._effective_draw_max_min():g}分"
                 if self._humanize
                 else ""
             )
@@ -3240,26 +3245,68 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         # 跨午夜，如 23-6
         return minutes >= start or minutes < end
 
-    def _topic_in_bet_window(self, topic: Dict[str, Any]) -> bool:
+    def _topic_remain_min(self, topic: Dict[str, Any]) -> Optional[float]:
+        """距开奖剩余分钟；无开奖时间/解析失败返回 None（视为可下注）。"""
         draw = (topic.get("draw_time") or "").strip()
         if not draw:
-            return True
+            return None
         try:
             dt = datetime.strptime(draw[:19], "%Y-%m-%d %H:%M:%S")
             tz = pytz.timezone(settings.TZ)
             if dt.tzinfo is None:
                 dt = tz.localize(dt)
-            now = datetime.now(tz=tz)
-            mins = (dt - now).total_seconds() / 60.0
-            ok = self._bet_before_draw_min <= mins <= self._bet_before_draw_max
-            if not ok:
-                logger.debug(
-                    f"{self.LOG_TAG}主题#{topic.get('topic_id')} 不在时间窗 "
-                    f"剩余{mins:.1f}分 需要[{self._bet_before_draw_min},{self._bet_before_draw_max}]"
-                )
-            return ok
+            return (dt - datetime.now(tz=tz)).total_seconds() / 60.0
         except Exception:
+            return None
+
+    def _effective_draw_max_min(self) -> float:
+        """窗口上限封顶到站点真实节奏（相邻开奖约 11 分钟）。"""
+        return float(min(self._bet_before_draw_max, self.DRAW_CYCLE_MAX_MIN))
+
+    def _human_delay_buffer_sec(self) -> float:
+        """选题到发帖之间的拟人延迟预估（秒），选题端据此预留缓冲。"""
+        if not self._humanize:
+            return 0.0
+        sec = self._fake_browse_max * 12.0   # 假浏览：每帖 GET + pause 上界
+        sec += 18.0                           # 二次确认详情（多页 GET）
+        sec += self._pre_bet_delay_max        # 进帖停顿上界
+        sec += 10.0                           # 发帖前预览 GET + pause
+        sec += 20.0                           # 网络/结算余量
+        return sec
+
+    def _topic_in_select_window(self, topic: Dict[str, Any]) -> bool:
+        """选题窗口：下限=基础下限+拟人延迟缓冲，上限封顶真实节奏。
+        确保耗完拟人延迟后，发帖时仍落在下注窗口内，不再整轮白跑。"""
+        mins = self._topic_remain_min(topic)
+        if mins is None:
             return True
+        hi = self._effective_draw_max_min()
+        lo = self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0
+        if lo >= hi:
+            lo = max(1.0, hi - 1.0)
+        ok = lo <= mins <= hi
+        if not ok:
+            logger.debug(
+                f"{self.LOG_TAG}选题跳过#{topic.get('topic_id')} "
+                f"剩余{mins:.1f}分 需要[{lo:.1f},{hi:g}]"
+            )
+        return ok
+
+    def _topic_in_bet_window(self, topic: Dict[str, Any]) -> bool:
+        """发帖窗口：下限=基础下限，上限封顶真实节奏。
+        选题端已预留延迟缓冲，此处仅防止延迟超预期后撞开奖。"""
+        mins = self._topic_remain_min(topic)
+        if mins is None:
+            return True
+        lo = self._bet_before_draw_min
+        hi = self._effective_draw_max_min()
+        ok = lo <= mins <= hi
+        if not ok:
+            logger.debug(
+                f"{self.LOG_TAG}主题#{topic.get('topic_id')} 不在时间窗 "
+                f"剩余{mins:.1f}分 需要[{lo:g},{hi:g}]"
+            )
+        return ok
 
     def _fake_browse_topics(self, topics: List[Dict[str, Any]]):
         if not self._humanize or self._fake_browse_max <= 0:
