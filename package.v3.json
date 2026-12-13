@@ -1,14 +1,15 @@
 {
   "HdskyDiceBetNaturalSelfUse": {
     "name": "空论坛掷骰子(自用版)",
-    "description": "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日随机删除。",
+    "description": "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；本轮亏损止损、次日重置；评分短讯每日随机删除。",
     "labels": "HDSky,论坛,下注,倍投,拟人",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png",
     "author": "Wordnas",
     "level": 2,
     "system_version": ">=3.0.0",
     "history": {
+      "2.2.0": "止损改为按「本轮盈亏」判断：每次盈利即结束本轮并清零，下一局按新轮计算；本轮累计亏损达阈值即停注，与当日累计盈利无关；次日全面重置（金额回到设置值、起始方向重置、停注解除）。移除止盈功能，仅保留亏损止损。",
       "2.1.0": "仅保留倍投下注模式，移除智能/固定/随机模式；评分短讯改为每日在休息时段之外随机挑一时刻、按当前总数随机删除若干条（不建短讯箱）；配置界面按四区重排、满列对齐。"
     }
   }
