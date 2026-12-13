@@ -24,11 +24,11 @@ from app.sdk.network import RequestUtils
 class HdskyDiceBetNaturalSelfUse(_PluginBase):
     """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，保留拟人节奏与浏览路径。"""
 
-    plugin_name = "空论坛掷骰子(自用版)"
-    plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日随机删除"
+    plugin_name = "空论坛掷骰子·自用版"
+    plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.3.0"
+    plugin_version = "2.4.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -175,7 +175,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 trigger="date",
                 run_date=datetime.now(tz=pytz.timezone(settings.TZ)) + timedelta(seconds=3),
                 kwargs={"skip_jitter": True},
-                name="空论坛掷骰子(拟人)立即执行",
+                name="空论坛掷骰子·拟人 立即执行",
             )
             if self._scheduler.get_jobs():
                 self._scheduler.start()
@@ -197,7 +197,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return [
             {
                 "id": "HdskyDiceBetNaturalSelfUse.Run",
-                "name": "空论坛掷骰子(拟人)",
+                "name": "空论坛掷骰子·拟人",
                 "trigger": CronTrigger.from_crontab(self._cron),
                 "func": self.run_once,
                 "kwargs": {},
@@ -541,9 +541,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "component": "VSwitch",
                                                                                 "props": {
                                                                                                 "model": "auto_delete_rating_pm",
-                                                                                                "label": "评分短讯每日随机删除",
+                                                                                                "label": "评分短讯每日清空",
                                                                                                 "color": "primary",
-                                                                                                "hint": "每日在休息时段外随机一时刻，按当前评分短讯总数随机删若干条（不建短讯箱）",
+                                                                                                "hint": "每日在休息时段外随机一时刻，删除当前所有评分短讯（不建短讯箱）",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -1760,11 +1760,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
         if self._auto_delete_rating_pm and self._rating_pm_due_today():
             try:
-                pm_msg = self._delete_rating_messages_randomly()
+                pm_msg = self._delete_all_rating_messages()
                 if pm_msg:
-                    logger.info(f"{self.LOG_TAG}评分短讯随机删除: {pm_msg}")
+                    logger.info(f"{self.LOG_TAG}评分短讯清空: {pm_msg}")
             except Exception as e:
-                logger.warning(f"{self.LOG_TAG}评分短讯随机删除失败: {e}")
+                logger.warning(f"{self.LOG_TAG}评分短讯清空失败: {e}")
             self._human_pause(0.5, 2.0)
 
         today = self._today_str()
@@ -2682,7 +2682,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self.save_data("martingale", new_state)
 
     # ------------------------------------------------------------------ #
-    # 评分短讯：每日一次，活跃时段内随机时刻，随机数量直接删除（不创建短讯箱）
+    # 评分短讯：每日一次，活跃时段内随机时刻，删除当前所有评分短讯（不创建短讯箱）
     # ------------------------------------------------------------------ #
     def _parse_idle_range(self) -> Optional[Tuple[int, int]]:
         """解析休息时段为 (起始分钟, 结束分钟)；跨午夜时 start > end。无效返回 None。"""
@@ -2752,23 +2752,20 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return False
         return True
 
-    def _delete_rating_messages_randomly(self) -> str:
-        """按当前评分短讯总数随机删除若干条（不建短讯箱），每天仅一次。"""
+    def _delete_all_rating_messages(self) -> str:
+        """删除当前所有评分短讯（不建短讯箱），每天仅一次。"""
         today = self._today_str()
         ids = self._list_inbox_rating_message_ids(max_pages=8)
         if not ids:
             self.save_data("rating_pm_cleanup_date", today)
             return "收件箱无评分短讯，今日跳过"
         total = len(ids)
-        delete_n = random.randint(1, total) if total > 0 else 0
-        picked = random.sample(ids, delete_n) if delete_n > 0 else []
-        deleted = self._pm_delete(picked)
+        deleted = self._pm_delete(ids)
         self.save_data("rating_pm_cleanup_date", today)
         logger.info(
-            f"{self.LOG_TAG}评分短讯随机删除 今日={today} 总数={total} "
-            f"随机数量={delete_n} 已删={deleted}"
+            f"{self.LOG_TAG}评分短讯清空 今日={today} 总数={total} 已删={deleted}"
         )
-        return f"评分短讯 {total} 条：随机删 {delete_n}，成功 {deleted}"
+        return f"评分短讯 {total} 条：全部删除，成功 {deleted}"
 
     def _list_inbox_rating_message_ids(self, max_pages: int = 5) -> List[str]:
         ids: List[str] = []
