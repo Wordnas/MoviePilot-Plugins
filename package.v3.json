@@ -27,13 +27,14 @@
     "name": "领克签到助手",
     "description": "每日自动签到、分享任务，并把执行结果推送到 MoviePilot 已配置的通知渠道。",
     "labels": "领克,签到,自动化,通知",
-    "version": "0.1.1",
-    "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png",
+    "version": "0.1.2",
+    "icon": "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/lynkco.png",
     "author": "Wordnas",
     "level": 2,
     "system_version": ">=3.0.0",
     "plugin_readme": "https://github.com/Wordnas/MoviePilot-Plugins/blob/main/plugins.v3/lynkcosigninassistant/README.md",
     "history": {
+      "0.1.2": "本次更新：\n- 解决了一些已知问题。",
       "0.1.1": "本次更新：\n- 解决了一些已知问题。",
       "0.1.0": "本次更新：\n- 解决了一些已知问题。"
     }
