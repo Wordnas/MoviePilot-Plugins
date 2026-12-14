@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.8.0"
+    plugin_version = "2.8.1"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1992,6 +1992,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     self._consume_bonus(int(amount))
                     acted.append(f"{bet_type} {amount} @#{topic['topic_id']}")
                     self._notify_bet_success(record)
+                    # 发帖后对账：论坛实际下了几笔同类型注就记几笔，
+                    # 弥补超时重试造成的漏记（补记 mode=reconcile，不动倍投链）
+                    self._reconcile_posted_bets(topic, bet_type, amount, today)
                     # 倍投一轮只下一帖
                     if mode == "martingale":
                         break
@@ -2557,15 +2560,21 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
         return posts
 
-    def _site_has_bet_topic_type(self, topic_id: str, bet_type: str) -> bool:
-        """从站点实际回帖复查是否已下注，防止网络失败重试造成重复下注。"""
+    def _site_has_bet_topic_type(self, topic_id: str, bet_type: str) -> Optional[bool]:
+        """从站点实际回帖复查是否已下注，防止网络失败重试造成重复下注。
+
+        返回三态：True=确认已下注；False=确认未下注（页面正常且无自己楼层）；
+        None=无法确认（网络/CDN 异常、取不到页面）。仅 False 才允许重试。
+        """
         try:
-            detail = self._fetch_topic_detail(topic_id, max_pages=2)
+            detail = self._fetch_topic_detail(topic_id, max_pages=5)
         except Exception as e:
-            logger.debug(f"{self.LOG_TAG}复查下注状态失败: {e}")
-            return False
+            logger.debug(f"{self.LOG_TAG}复查下注状态异常: {e}")
+            return None
         if not detail:
-            return False
+            # 取不到页面：不可判定为“未下注”，否则超时重试会造成双注
+            logger.warning(f"{self.LOG_TAG}复查下注状态无页面，判为不确定 #{topic_id}")
+            return None
         for sb in detail.get("self_bets") or []:
             if sb.get("bet_type") == bet_type:
                 return True
@@ -2599,13 +2608,23 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             referer=topic_url,
         )
         if html is None:
-            # 网络层失败：先复查是否已下注，避免重试造成重复下注
+            # 网络层失败：先复查是否已下注，避免重试造成重复下注。
+            # 复查三态：确认已下注→直接成功；无法确认→绝不重试（fail-safe）；
+            # 仅明确未下注才重试。CDN/网络不确定时重试正是双注的根因。
             reason = getattr(self, "_last_post_error", "") or "无响应"
             self._human_pause(1.5, 3.0)
-            if self._site_has_bet_topic_type(topic_id, bet_type):
+            recheck = self._site_has_bet_topic_type(topic_id, bet_type)
+            if recheck is True:
                 logger.info(f"{self.LOG_TAG}重试前确认已下注 #{topic_id} {bet_type}")
-                return True, "ok"
-            logger.warning(f"{self.LOG_TAG}下注请求失败({reason})，重试一次 #{topic_id}")
+                return True, "ok（复查确认已下注）"
+            if recheck is None:
+                logger.warning(
+                    f"{self.LOG_TAG}复查无法确认下单状态 #{topic_id} {bet_type}，"
+                    f"跳过重试以避免重复下注（{reason}）"
+                )
+                return False, f"发帖状态未确认（{reason}），已跳过重试防重复"
+            # recheck is False：页面正常且确无自己楼层，才安全重试一次
+            logger.warning(f"{self.LOG_TAG}下注请求失败({reason})，复查确认未下注，重试一次 #{topic_id}")
             html = self._post(
                 "/forums.php?action=post",
                 data={"id": topic_id, "type": "reply", "body": body},
@@ -2995,6 +3014,69 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         ).strftime("%Y-%m-%d")
         history = [h for h in history if (h.get("date") or "") >= cutoff]
         self.save_data("history", history)
+
+    def _reconcile_posted_bets(
+        self, topic: Dict[str, Any], bet_type: str, amount: int, today: str
+    ) -> int:
+        """发帖动作后以论坛实际楼层对账：发了几笔同类型注就记几笔。
+
+        弥补 _post_bet 内超时重试造成的漏记。补记记录 mode=reconcile，
+        只进账目统计、不推进倍投链（倍投链由用户另行决策）。
+        返回补记条数。
+        """
+        topic_id = str(topic["topic_id"])
+        try:
+            detail = self._fetch_topic_detail(topic_id, max_pages=5)
+        except Exception as e:
+            logger.debug(f"{self.LOG_TAG}对账读取主题失败 #{topic_id}: {e}")
+            return 0
+        if not detail:
+            return 0
+        forum_floors = [
+            sb for sb in (detail.get("self_bets") or [])
+            if sb.get("bet_type") == bet_type
+        ]
+        n_forum = len(forum_floors)
+        if n_forum == 0:
+            return 0
+        history = self.get_data("history") or []
+        n_hist = sum(
+            1 for h in history
+            if str(h.get("topic_id")) == topic_id and h.get("bet_type") == bet_type
+        )
+        missing = n_forum - n_hist
+        if missing <= 0:
+            return 0
+        settled = bool(detail.get("result"))
+        added = 0
+        for _ in range(missing):
+            record = {
+                "time": self._now_str(),
+                "date": today,
+                "topic_id": topic_id,
+                "draw_time": topic.get("draw_time"),
+                "url": (
+                    f"{self.BASE_URL}/forums.php?action=viewtopic"
+                    f"&forumid={self.FORUM_ID}&topicid={topic_id}"
+                ),
+                "bet_type": bet_type,
+                "amount": amount,
+                "mode": "reconcile",
+                "result": detail.get("result"),
+                "profit": None,
+                "got_ticket": False,
+                "status": "settled" if settled else "pending",
+                "settle_notified": False,
+                "note": "发帖后对账补记（超时重试重复下注）",
+            }
+            self._append_history(record)
+            added += 1
+        if added:
+            logger.warning(
+                f"{self.LOG_TAG}主题#{topic_id} 对账补记 {added} 笔同类型下注 "
+                f"（论坛实际 {n_forum} 笔，本地原有 {n_hist} 笔）"
+            )
+        return added
 
     def _calc_settle_profit(
         self, bet_type: Optional[str], amount: Optional[int], result: Optional[str]
