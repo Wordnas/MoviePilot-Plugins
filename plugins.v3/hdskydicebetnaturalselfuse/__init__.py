@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.8.1"
+    plugin_version = "2.8.2"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -2004,6 +2004,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         f"{self.LOG_TAG}下注失败 topic={topic['topic_id']} "
                         f"{bet_type} {amount}: {msg}"
                     )
+                    # 失败分支也对账：超时/状态未确认时帖子可能已实际写入，
+                    # 以论坛楼层为准补记，杜绝"扣了钱却没账"。正常真失败时论坛无楼层，对账自动跳过。
+                    self._reconcile_posted_bets(topic, bet_type, amount, today)
                     self._notify_bet_failure(topic["topic_id"], f"{bet_type}: {msg}")
                     # 失败则不再继续同帖后续类型，避免间隔后仍撞限制
                     break
@@ -2632,6 +2635,19 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
             if html is None:
                 reason = getattr(self, "_last_post_error", "") or reason
+                # 第二次响应同样可能丢失：套用三态复查，帖已写入就按成功认账，
+                # 无法确认则判失败交由主循环对账兜底，绝不冒然再重试造成第三注。
+                self._human_pause(1.5, 3.0)
+                recheck2 = self._site_has_bet_topic_type(topic_id, bet_type)
+                if recheck2 is True:
+                    logger.info(f"{self.LOG_TAG}重试后复查确认已下注 #{topic_id} {bet_type}")
+                    return True, "ok（重试后复查确认已下注）"
+                if recheck2 is None:
+                    logger.warning(
+                        f"{self.LOG_TAG}重试后复查无法确认 #{topic_id} {bet_type}，"
+                        f"判为失败并交由对账兜底（{reason}）"
+                    )
+                    return False, f"重试后状态未确认（{reason}），交由对账复核"
                 return False, f"请求失败（{reason}）"
         if "该页面必须在登录后才能访问" in html:
             return False, "Cookie 失效"
@@ -2863,13 +2879,18 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         """删除当前所有评分短讯（不建短讯箱），每天仅一次。"""
         today = self._today_str()
         ids = self._list_inbox_rating_message_ids(max_pages=8)
+        # 扫描不完整（网络/CDN 异常）：既不能当"无短讯"，也不能写清理日期，
+        # 否则漏删会被永久跳过。本轮不操作，下轮重试。
+        if getattr(self, "_inbox_scan_complete", True) is not True:
+            logger.warning(f"{self.LOG_TAG}评分短讯扫描不完整，本轮跳过清理，下轮重试")
+            return "收件箱扫描不完整（网络异常），本轮跳过，下轮重试"
         if not ids:
             self.save_data("rating_pm_cleanup_date", today)
             return "收件箱无评分短讯，今日跳过"
         total = len(ids)
         deleted = self._pm_delete(ids)
-        # 仅确认全部删除才写清理日期；未删净则下轮继续尝试，避免永久漏删
-        if deleted >= total:
+        # 仅确认全部删除才写清理日期；未删净或复查不完整则下轮继续尝试，避免永久漏删
+        if deleted >= total and getattr(self, "_inbox_scan_complete", True) is True:
             self.save_data("rating_pm_cleanup_date", today)
             msg = f"评分短讯 {total} 条：全部删除成功"
         else:
@@ -2882,12 +2903,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _list_inbox_rating_message_ids(self, max_pages: int = 5) -> List[str]:
         ids: List[str] = []
         seen = set()
+        # 扫描完整性：任一页取不到页面就置 False，供调用方 fail-safe 判定，
+        # 避免把"读不到"误当成"已删干净/无短讯"。
+        self._inbox_scan_complete = True
         for page in range(max_pages):
             html = self._get(f"/messages.php?action=viewmailbox&box=1&page={page}")
             if not html:
                 if page == 0:
                     html = self._get("/messages.php")
                 if not html:
+                    self._inbox_scan_complete = False
                     break
             page_ids = self._parse_rating_pm_ids(html)
             if not page_ids and page > 0:
@@ -2949,6 +2974,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 break
         # 以复查为准：仍在收件箱的目标 ID 视为未删除
         remaining = set(self._list_inbox_rating_message_ids(max_pages=8))
+        # 复查不完整时读到的残留会偏少、confirmed 虚高，保守返回 0 不当成功
+        if getattr(self, "_inbox_scan_complete", True) is not True:
+            logger.warning(f"{self.LOG_TAG}评分短讯删除复查不完整，本轮不确认成功")
+            return 0
         confirmed = len(targets - remaining)
         if confirmed < len(targets):
             logger.warning(
@@ -3025,25 +3054,38 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         返回补记条数。
         """
         topic_id = str(topic["topic_id"])
-        try:
-            detail = self._fetch_topic_detail(topic_id, max_pages=5)
-        except Exception as e:
-            logger.debug(f"{self.LOG_TAG}对账读取主题失败 #{topic_id}: {e}")
-            return 0
-        if not detail:
-            return 0
-        forum_floors = [
-            sb for sb in (detail.get("self_bets") or [])
-            if sb.get("bet_type") == bet_type
-        ]
-        n_forum = len(forum_floors)
-        if n_forum == 0:
-            return 0
         history = self.get_data("history") or []
         n_hist = sum(
             1 for h in history
             if str(h.get("topic_id")) == topic_id and h.get("bet_type") == bet_type
         )
+
+        def _read_floors():
+            try:
+                d = self._fetch_topic_detail(topic_id, max_pages=5)
+            except Exception as e:
+                logger.debug(f"{self.LOG_TAG}对账读取主题失败 #{topic_id}: {e}")
+                return None, []
+            if not d:
+                return None, []
+            fl = [
+                sb for sb in (d.get("self_bets") or [])
+                if sb.get("bet_type") == bet_type
+            ]
+            return d, fl
+
+        detail, forum_floors = _read_floors()
+        n_forum = len(forum_floors)
+        # CDN 延迟兜底：首读未发现新增楼层时，隔几秒复读一次取较大值，
+        # 避免刚发的帖尚未被 CDN 刷新而漏补记。
+        if n_forum <= n_hist:
+            self._human_pause(3.0, 5.0)
+            detail2, floors2 = _read_floors()
+            if len(floors2) > n_forum:
+                detail, forum_floors = detail2, floors2
+                n_forum = len(floors2)
+        if n_forum == 0 or not detail:
+            return 0
         missing = n_forum - n_hist
         if missing <= 0:
             return 0
