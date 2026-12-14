@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.7.1"
+    plugin_version = "2.8.0"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -63,7 +63,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _enabled = False
     _notify = False
     _onlyonce = False
-    _cron = "*/3 * * * *"
+    _cron = "*/3 * * * *"  # 推荐 */3：频次与拟人的平衡点；实际以 MP 已保存配置为准（fallback */5）
     _site_id: Optional[int] = None
     _cookie = ""
     _ua = DEFAULT_UA
@@ -81,28 +81,37 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # 拟人行为
     _humanize = True
     _scan_jitter_sec = 90
+    # 推荐参数（仅注释，不写死；实际值以 MP 配置为准）
+    # 发帖下限 3 分：兼顾窗口覆盖与不贴开奖线；再小会贴近开奖、风险上升
     _bet_before_draw_min = 8
     _bet_before_draw_max = 10
-    DRAW_CYCLE_MAX_MIN = 10
+    DRAW_CYCLE_MAX_MIN = 10          # 站点倒计时约 10 分，封顶不变
     _pre_bet_delay_min = 8
-    _pre_bet_delay_max = 45
+    _pre_bet_delay_max = 45          # 推荐 30：真人阅读节奏，45 偏长会吃掉窗口
     _reply_jitter_ratio = 0.4
-    _skip_bet_prob = 0.15
+    _skip_bet_prob = 0.15            # 保留 0.15：拟人核心，勿调低
     _amount_jitter_pct = 0.05
     _idle_hours = "2-7"
-    _fake_browse_max = 2
+    _fake_browse_max = 2             # 保留 2：拟人动作，勿调低
     _one_topic_per_run = True
     _username = ""
     _scheduler: Optional[BackgroundScheduler] = None
     _run_lock = threading.Lock()
     _last_referer: Optional[str] = None
 
+    @staticmethod
+    def _cfg(config: dict, key: str, default):
+        """读取配置：用户输入（含 0 / False）严格优先；仅当字段缺失或空串时才用默认值。
+        避免 `config.get(k) or default` 把用户显式填写的 0 误判为未配置。"""
+        value = config.get(key)
+        return default if value is None or value == "" else value
+
     def init_plugin(self, config: dict = None):
         config = config or {}
         self._enabled = bool(config.get("enabled"))
         self._notify = bool(config.get("notify"))
         self._onlyonce = bool(config.get("onlyonce"))
-        self._cron = (config.get("cron") or "*/5 * * * *").strip()
+        self._cron = str(self._cfg(config, "cron", "*/5 * * * *")).strip()  # 推荐 */3，仅提示不强制
         self._site_id = self._normalize_site_id(config.get("site_id"))
         self._bet_mode = "martingale"  # 固定为倍投模式
         self._bet_amount = self._clamp_amount(config.get("bet_amount", 100))
@@ -113,39 +122,39 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         side = (config.get("martingale_start_side") or "大").strip()
         self._martingale_start_side = side if side in ("大", "小") else "大"
         self._auto_delete_rating_pm = bool(config.get("auto_delete_rating_pm", True))
-        self._history_days = max(7, int(config.get("history_days") or 90))
+        self._history_days = max(7, int(self._cfg(config, "history_days", 90)))
         self._humanize = bool(config.get("humanize", True))
-        self._scan_jitter_sec = max(0, int(config.get("scan_jitter_sec") or 90))
-        self._bet_before_draw_min = max(0, int(config.get("bet_before_draw_min") or 8))
+        self._scan_jitter_sec = max(0, int(self._cfg(config, "scan_jitter_sec", 90)))
+        self._bet_before_draw_min = max(0, int(self._cfg(config, "bet_before_draw_min", 8)))  # 推荐 3，仅提示不强制
         self._bet_before_draw_max = max(
             self._bet_before_draw_min,
-            int(config.get("bet_before_draw_max") or 10),
+            int(self._cfg(config, "bet_before_draw_max", 10)),
         )
-        self._pre_bet_delay_min = max(0, int(config.get("pre_bet_delay_min") or 8))
+        self._pre_bet_delay_min = max(0, int(self._cfg(config, "pre_bet_delay_min", 8)))
         self._pre_bet_delay_max = max(
             self._pre_bet_delay_min,
-            int(config.get("pre_bet_delay_max") or 45),
+            int(self._cfg(config, "pre_bet_delay_max", 45)),  # 推荐 30，仅提示不强制
         )
         try:
             self._reply_jitter_ratio = min(
-                0.9, max(0.0, float(config.get("reply_jitter_ratio") or 0.4))
+                0.9, max(0.0, float(self._cfg(config, "reply_jitter_ratio", 0.4)))
             )
         except (TypeError, ValueError):
             self._reply_jitter_ratio = 0.4
         try:
             self._skip_bet_prob = min(
-                0.8, max(0.0, float(config.get("skip_bet_prob") or 0.15))
+                0.8, max(0.0, float(self._cfg(config, "skip_bet_prob", 0.15)))
             )
         except (TypeError, ValueError):
             self._skip_bet_prob = 0.15
         try:
             self._amount_jitter_pct = min(
-                0.3, max(0.0, float(config.get("amount_jitter_pct") or 0.05))
+                0.3, max(0.0, float(self._cfg(config, "amount_jitter_pct", 0.05)))
             )
         except (TypeError, ValueError):
             self._amount_jitter_pct = 0.05
-        self._idle_hours = (config.get("idle_hours") or "2-7").strip()
-        self._fake_browse_max = max(0, int(config.get("fake_browse_max") or 2))
+        self._idle_hours = str(self._cfg(config, "idle_hours", "2-7")).strip()
+        self._fake_browse_max = max(0, int(self._cfg(config, "fake_browse_max", 2)))
         self._one_topic_per_run = bool(config.get("one_topic_per_run", True))
         self._username = (self.get_data("username") or "").strip()
 
@@ -395,7 +404,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "cron",
                                                                                                 "label": "执行周期",
                                                                                                 "placeholder": "*/5 * * * *",
-                                                                                                "hint": "建议 */5；拟人启动另有随机抖动",
+                                                                                                "hint": "推荐 */3（频次与拟人的平衡）；当前值以你保存的配置为准；拟人启动另有随机抖动",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -685,7 +694,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "label": "最早距开奖(分钟)",
                                                                                                 "type": "number",
                                                                                                 "max": 10,
-                                                                                                "hint": "发帖下限距开奖分钟数；选题时会自动预留拟人延迟缓冲",
+                                                                                                "hint": "推荐 3；发帖下限距开奖分钟数，再小会贴近开奖线；选题时会自动预留拟人延迟缓冲",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -723,7 +732,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "props": {
                                                                                                 "model": "pre_bet_delay_min",
                                                                                                 "label": "进帖后最少等待(秒)",
-                                                                                                "type": "number"
+                                                                                                "type": "number",
+                                                                                                "hint": "推荐 8；进帖后模拟阅读的等待下限",
+                                                                                                "persistent-hint": True
                                                                                 }
                                                                 }
                                                 ]
@@ -740,7 +751,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "props": {
                                                                                                 "model": "pre_bet_delay_max",
                                                                                                 "label": "进帖后最多等待(秒)",
-                                                                                                "type": "number"
+                                                                                                "type": "number",
+                                                                                                "hint": "推荐 30；真人阅读节奏，偏大会占用下注窗口（当前默认 45）",
+                                                                                                "persistent-hint": True
                                                                                 }
                                                                 }
                                                 ]
@@ -762,7 +775,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "skip_bet_prob",
                                                                                                 "label": "看了不下概率",
                                                                                                 "type": "number",
-                                                                                                "hint": "0~0.8，如 0.15=15%",
+                                                                                                "hint": "推荐 0.15=15%（拟人核心，勿调低）；0~0.8",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -819,7 +832,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "fake_browse_max",
                                                                                                 "label": "假浏览帖数上限",
                                                                                                 "type": "number",
-                                                                                                "hint": "下注前随机点开 0~N 个已结帖",
+                                                                                                "hint": "推荐 2（拟人动作，勿调低）；下注前随机点开 0~N 个已结帖",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -843,7 +856,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "martingale_start_side": "大",
             "auto_delete_rating_pm": True,
             "reply_interval": 30,
-            "cron": "*/5 * * * *",
+            "cron": "*/3 * * * *",  # 推荐 */3（频次与拟人的平衡）
             "max_daily_bets": "",
             "max_daily_tickets": "",
             "stop_loss": "",
@@ -852,10 +865,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "one_topic_per_run": True,
             "scan_jitter_sec": 90,
             "idle_hours": "2-7",
-            "bet_before_draw_min": 8,
+            "bet_before_draw_min": 3,   # 推荐 3
             "bet_before_draw_max": 10,
             "pre_bet_delay_min": 8,
-            "pre_bet_delay_max": 45,
+            "pre_bet_delay_max": 30,    # 推荐 30
             "skip_bet_prob": 0.15,
             "amount_jitter_pct": 0.05,
             "reply_jitter_ratio": 0.4,
@@ -2179,18 +2192,34 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if not html:
             return False
         self._refresh_bonus_from_html(html)
+        # 用户名标签结构可能变化（<b>/<span>/直接文本），多套正则依次尝试
+        uid = None
+        name = None
         m = re.search(
-            r"欢迎回来\s*,\s*<span[^>]*>\s*<a[^>]*userdetails\.php\?id=(\d+)[^>]*>\s*<b>([^<]+)</b>",
-            html,
+            r"userdetails\.php\?id=(\d+)[^>]*>\s*<b>([^<]+)</b>", html
         )
         if not m:
-            m = re.search(r"userdetails\.php\?id=(\d+)[^>]*>\s*<b>([^<]+)</b>", html)
+            m = re.search(
+                r"userdetails\.php\?id=(\d+)[^>]*>\s*<[^>]+>([^<]+)</[^>]+>", html
+            )
         if not m:
-            return False
-        self._username = m.group(2).strip()
-        self.save_data("username", self._username)
-        self.save_data("uid", m.group(1))
-        return True
+            m = re.search(r"userdetails\.php\?id=(\d+)[^>]*>\s*([^<]+)", html)
+        if m:
+            uid = m.group(1)
+            name = (m.group(2) or "").strip()
+        if uid:
+            self.save_data("uid", uid)
+        if name:
+            self._username = name
+            self.save_data("username", name)
+            return True
+        # 用户名正则均未命中时，用「魔力值能否解析」判定登录态：
+        # 未登录页不会显示魔力，能解析到魔力即证明 Cookie 有效，不应阻塞下注。
+        if self._parse_bonus_from_html(html) is not None:
+            if self._username or self.get_data("username"):
+                self._username = self._username or self.get_data("username")
+                return True
+        return False
 
     def _refresh_bonus_from_html(self, html: str):
         """从空论坛首页（NexusPHP 信息栏）解析并缓存当前魔力值。"""
