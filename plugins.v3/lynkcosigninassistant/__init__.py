@@ -16,8 +16,8 @@ class LynkCoSignInAssistant(_PluginBase):
 
     plugin_name = "领克签到助手"
     plugin_desc = "每日自动签到、分享任务，并把执行结果推送到 MoviePilot 已配置的通知渠道。"
-    plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png"
-    plugin_version = "0.1.1"
+    plugin_icon = "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/lynkco.png"
+    plugin_version = "0.1.2"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "lynkcosigninassistant_"
