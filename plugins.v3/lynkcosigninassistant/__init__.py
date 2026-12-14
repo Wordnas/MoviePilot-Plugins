@@ -17,7 +17,7 @@ class LynkCoSignInAssistant(_PluginBase):
     plugin_name = "领克签到助手"
     plugin_desc = "每日自动签到、分享任务，并把执行结果推送到 MoviePilot 已配置的通知渠道。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png"
-    plugin_version = "0.1.0"
+    plugin_version = "0.1.1"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "lynkcosigninassistant_"
@@ -58,76 +58,126 @@ class LynkCoSignInAssistant(_PluginBase):
         return self._enabled
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        """插件配置页。敏感字段使用密码框，不会回显明文。"""
-        def secret_field(model: str, label: str, hint: str) -> dict:
+        """插件配置页：按 MoviePilot V3 的 VRow/VCol 规范排版，避免提示文字与字段重叠。"""
+
+        def row(*cols: dict) -> dict:
+            return {"component": "VRow", "content": list(cols)}
+
+        def col(component: dict, md: int = 12) -> dict:
             return {
-                "component": "VTextField",
-                "props": {
-                    "model": model,
-                    "label": label,
-                    "type": "password",
-                    "hint": hint,
-                    "persistent-hint": True,
-                },
+                "component": "VCol",
+                "props": {"cols": 12, "md": md},
+                "content": [component],
             }
 
+        def text_field(model: str,
+                       label: str,
+                       placeholder: str = "",
+                       password: bool = False,
+                       md: int = 12) -> dict:
+            props: Dict[str, Any] = {"model": model, "label": label}
+            if placeholder:
+                props["placeholder"] = placeholder
+            if password:
+                props["type"] = "password"
+            return col({"component": "VTextField", "props": props}, md)
+
+        def switch(model: str, label: str, color: str = "primary", md: int = 4) -> dict:
+            return col(
+                {
+                    "component": "VSwitch",
+                    "props": {"model": model, "label": label, "color": color},
+                },
+                md,
+            )
+
+        def alert(text: str, kind: str = "info") -> dict:
+            return col(
+                {
+                    "component": "VAlert",
+                    "props": {"type": kind, "variant": "tonal", "text": text},
+                }
+            )
+
         form_content = [
-            {
-                "component": "VAlert",
-                "props": {
-                    "type": "info",
-                    "variant": "tonal",
-                    "text": "首次使用需人工获取一次 refreshToken + deviceId；之后由插件自动续期。凭据仅保存在 MoviePilot 插件数据中。",
-                },
-            },
-            {
-                "component": "VSwitch",
-                "props": {"model": "enabled", "label": "启用插件", "color": "primary"},
-            },
-            {
-                "component": "VSwitch",
-                "props": {"model": "notify", "label": "推送执行结果", "color": "info"},
-            },
-            {
-                "component": "VSwitch",
-                "props": {
-                    "model": "do_share",
-                    "label": "同时执行分享任务",
-                    "hint": "分享接口每日有加分上限，重复调用不会重复加分。",
-                    "persistent-hint": True,
-                },
-            },
-            {
-                "component": "VTextField",
-                "props": {
-                    "model": "cron",
-                    "label": "定时表达式",
-                    "hint": "五字段 cron，默认每天 08:00，例如 0 8 * * *",
-                    "persistent-hint": True,
-                },
-            },
-            {
-                "component": "VTextField",
-                "props": {"model": "timeout", "label": "接口超时（秒）", "hint": "默认 30"},
-            },
-            {
-                "component": "VTextField",
-                "props": {
-                    "model": "article_id",
-                    "label": "分享文章 ID（可选）",
-                    "hint": "留空使用内置默认文章；固定文章可能下架，后续可改为动态获取。",
-                    "persistent-hint": True,
-                },
-            },
-            secret_field("token", "access token（可选）", "约 30 分钟有效；优先级低于 refreshToken 自动续期。"),
-            secret_field("refresh_token", "refreshToken（推荐）", "约 30 天有效，需与 deviceId 配对。"),
-            {
-                "component": "VTextField",
-                "props": {"model": "device_id", "label": "deviceId", "type": "password"},
-            },
-            secret_field("native_app_key", "nativeAppKey", "从领克 App APK 提取的应用级密钥。"),
-            secret_field("native_app_secret", "nativeAppSecret", "从领克 App APK 提取的应用级密钥。"),
-            secret_field("native_app_code", "nativeAppCode（可选）", "用于 APPCODE 续期，留空则走 HMAC 签名续期。"),
+            alert(
+                "首次使用需人工获取一次 refreshToken + deviceId；之后由插件自动续期。"
+                "凭据仅保存在 MoviePilot 插件数据中。"
+            ),
+            row(
+                switch("enabled", "启用插件", "primary"),
+                switch("notify", "推送执行结果", "info"),
+                switch("do_share", "同时执行分享任务", "warning"),
+            ),
+            row(
+                col(
+                    {
+                        "component": "VCronField",
+                        "props": {
+                            "model": "cron",
+                            "label": "定时表达式",
+                            "placeholder": "五字段 cron，默认 0 8 * * *",
+                        },
+                    }
+                )
+            ),
+            row(
+                text_field("timeout", "接口超时（秒）", "默认 30", md=6),
+                text_field("article_id", "分享文章 ID（可选）", "留空使用内置默认文章", md=6),
+            ),
+            alert(
+                "分享接口每日有加分上限，重复调用不会重复加分；固定文章 ID 可能下架，后续可改为动态获取。",
+                "warning",
+            ),
+            row(
+                text_field(
+                    "token",
+                    "access token（可选）",
+                    "约 30 分钟有效；优先级低于 refreshToken",
+                    password=True,
+                    md=6,
+                ),
+                text_field(
+                    "refresh_token",
+                    "refreshToken（推荐）",
+                    "约 30 天有效，需与 deviceId 配对",
+                    password=True,
+                    md=6,
+                ),
+            ),
+            row(
+                text_field(
+                    "device_id",
+                    "deviceId",
+                    "与 refreshToken 配对",
+                    password=True,
+                    md=6,
+                ),
+                text_field(
+                    "native_app_code",
+                    "nativeAppCode（可选）",
+                    "留空则走 HMAC 签名续期",
+                    password=True,
+                    md=6,
+                ),
+            ),
+            row(
+                text_field(
+                    "native_app_key",
+                    "nativeAppKey",
+                    "从领克 App 提取",
+                    password=True,
+                    md=6,
+                ),
+                text_field(
+                    "native_app_secret",
+                    "nativeAppSecret",
+                    "从领克 App 提取",
+                    password=True,
+                    md=6,
+                ),
+            ),
+            alert("凭据仅保存在 MoviePilot 插件数据中，不会回显明文；请勿提交到公开仓库。", "warning"),
         ]
 
         return [{
