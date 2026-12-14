@@ -28,7 +28,7 @@
     "description": "每日自动签到、分享任务，并把执行结果推送到 MoviePilot 已配置的通知渠道。",
     "labels": "领克,签到,自动化,通知",
     "version": "0.1.2",
-    "icon": "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/lynkco.png",
+    "icon": "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/lynkco.png?h=e0af85a9",
     "author": "Wordnas",
     "level": 2,
     "system_version": ">=3.0.0",
