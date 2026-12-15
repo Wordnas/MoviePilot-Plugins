@@ -27,17 +27,19 @@ MoviePilot V3 插件骨架：每日自动执行领克 App 签到与分享任务�
 | 定时表达式 | 五字段 cron，默认 `0 8 * * *` |
 | 接口超时 | 默认 30 秒 |
 | 分享文章 ID | 留空使用内置默认文章；固定文章存在下架风险 |
-| token | 可选，约 30 分钟有效；优先级低于自动续期 |
-| refreshToken + deviceId | 推荐，约 30 天有效，可自动续期 |
-| nativeAppKey / nativeAppSecret | 从领克 App APK 提取的应用级签名密钥 |
-| nativeAppCode | 可选；用于 APPCODE 续期，留空则走 HMAC 签名续期 |
+| refreshToken + deviceId | 唯一需要填写的两项，约 30 天有效，可自动续期；由一键配置脚本写入 |
+| nativeAppKey / nativeAppSecret / nativeAppCode | 公开厂商常量，已内置到插件，无需填写 |
 
-## 获取凭据
+## 获取凭据（你只需做一次）
 
-- `refreshToken` 与 `deviceId`：通过抓包领克 App 登录，或参考 `LynkCoHelper` 的 `lynkco_login.py` 交互式流程人工获取一次。极验滑块无法完全自动化。
-- `nativeAppKey` / `nativeAppSecret` / `nativeAppCode`：通过 `LynkCoHelper/tools/extract_appsecret_github_action.py` 从已验证的 APK 离线提取。
+1. 手机安装抓包工具（iOS：Stream / Charles + 信任证书；Android：Reqable）。
+2. 开启录制，退出领克 App 后用手机号 + 验证码重新登录一次。
+3. 在抓包记录里找 `mobileCodeLogin` 请求：
+   - `refreshToken`：登录响应 `data.centerTokenDto.refreshToken`（28~30 天有效）。
+   - `deviceId`：同一请求的请求头 `gl_dev_id`（或查询参数 `deviceId`）。
+4. 运行工作区的 `领克凭据一键配置.py`，粘贴这两个值，脚本会自动写入 MoviePilot 插件配置并启用。
 
-所有凭据仅保存在 MoviePilot 插件配置与插件数据区，**不要提交到公开仓库**。
+access token 由插件自动续期；三项应用签名密钥为公开厂商常量，已内置，无需提取。所有凭据仅保存在 MoviePilot 插件配置与插件数据区，**不要提交到公开仓库**。
 
 ## 手动触发
 
