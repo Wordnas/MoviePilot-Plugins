@@ -35,6 +35,13 @@ EP_SHARE_REPORTING = "/app/v1/task/shareReporting"
 DEFAULT_ARTICLE_ID = "2075054309774663680"
 TOKEN_SAFETY_MARGIN_MS = 60000
 
+# 领克 App 应用级网关密钥（公开厂商常量，非用户个人凭据）。
+# 经网关实测：iOS 签名构造 + 以下密钥对可正常通过签名校验；APPCODE 可用于续期。
+# 内置后用户无需填写这些字段，只需提供一次性登录得到的 refreshToken + deviceId。
+BUNDLED_NATIVE_APP_KEY = "204644386"
+BUNDLED_NATIVE_APP_SECRET = "QCl7udM3PB9cOIOwquwPglikFQnzJRsX"
+BUNDLED_NATIVE_APP_CODE = "3fa3314998bd4195a9fe2df3e85e6a12"
+
 
 class LynkCoConfigError(ValueError):
     """配置缺少必要字段时抛出。"""
@@ -52,9 +59,10 @@ class LynkCoClient:
     """封装领克 App 原生网关签名与每日任务接口。"""
 
     def __init__(self, config: Dict[str, Any]):
-        self.native_app_key = str(config.get("native_app_key") or "").strip()
-        self.native_app_secret = str(config.get("native_app_secret") or "").strip()
-        self.native_app_code = str(config.get("native_app_code") or "").strip()
+        # 应用级密钥优先使用用户显式配置，未配置时回退到内置公开厂商常量。
+        self.native_app_key = str(config.get("native_app_key") or "").strip() or BUNDLED_NATIVE_APP_KEY
+        self.native_app_secret = str(config.get("native_app_secret") or "").strip() or BUNDLED_NATIVE_APP_SECRET
+        self.native_app_code = str(config.get("native_app_code") or "").strip() or BUNDLED_NATIVE_APP_CODE
         if not self.native_app_key or not self.native_app_secret:
             raise LynkCoConfigError("缺少 nativeAppKey 或 nativeAppSecret，无法计算网关签名")
 
