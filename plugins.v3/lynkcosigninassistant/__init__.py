@@ -8,7 +8,13 @@ from apscheduler.triggers.cron import CronTrigger
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
-from .client import DEFAULT_ARTICLE_ID, LynkCoClient
+from .client import (
+    BUNDLED_NATIVE_APP_CODE,
+    BUNDLED_NATIVE_APP_KEY,
+    BUNDLED_NATIVE_APP_SECRET,
+    DEFAULT_ARTICLE_ID,
+    LynkCoClient,
+)
 
 
 class LynkCoSignInAssistant(_PluginBase):
@@ -17,7 +23,7 @@ class LynkCoSignInAssistant(_PluginBase):
     plugin_name = "领克签到助手"
     plugin_desc = "每日自动签到、分享任务，并把执行结果推送到 MoviePilot 已配置的通知渠道。"
     plugin_icon = "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/lynkco.png?h=e0af85a9"
-    plugin_version = "0.1.2"
+    plugin_version = "0.1.3"
     plugin_author = "Wordnas"
     author_url = "https://github.com/Wordnas"
     plugin_config_prefix = "lynkcosigninassistant_"
@@ -50,9 +56,9 @@ class LynkCoSignInAssistant(_PluginBase):
         self._token = str(config.get("token") or "").strip()
         self._refresh_token = str(config.get("refresh_token") or "").strip()
         self._device_id = str(config.get("device_id") or "").strip()
-        self._native_app_key = str(config.get("native_app_key") or "").strip()
-        self._native_app_secret = str(config.get("native_app_secret") or "").strip()
-        self._native_app_code = str(config.get("native_app_code") or "").strip()
+        self._native_app_key = str(config.get("native_app_key") or "").strip() or BUNDLED_NATIVE_APP_KEY
+        self._native_app_secret = str(config.get("native_app_secret") or "").strip() or BUNDLED_NATIVE_APP_SECRET
+        self._native_app_code = str(config.get("native_app_code") or "").strip() or BUNDLED_NATIVE_APP_CODE
 
     def get_state(self) -> bool:
         return self._enabled
@@ -101,8 +107,8 @@ class LynkCoSignInAssistant(_PluginBase):
 
         form_content = [
             alert(
-                "首次使用需人工获取一次 refreshToken + deviceId；之后由插件自动续期。"
-                "凭据仅保存在 MoviePilot 插件数据中。"
+                "应用签名密钥已内置，无需填写。首次使用只需填入一次性登录得到的 "
+                "refreshToken + deviceId；之后由插件自动续期，凭据仅保存在本地。"
             ),
             row(
                 switch("enabled", "启用插件", "primary"),
@@ -131,53 +137,24 @@ class LynkCoSignInAssistant(_PluginBase):
             ),
             row(
                 text_field(
-                    "token",
-                    "access token（可选）",
-                    "约 30 分钟有效；优先级低于 refreshToken",
-                    password=True,
-                    md=6,
-                ),
-                text_field(
                     "refresh_token",
-                    "refreshToken（推荐）",
-                    "约 30 天有效，需与 deviceId 配对",
+                    "refreshToken",
+                    "由一键登录脚本自动写入，通常无需手动填写",
                     password=True,
                     md=6,
                 ),
-            ),
-            row(
                 text_field(
                     "device_id",
                     "deviceId",
-                    "与 refreshToken 配对",
-                    password=True,
-                    md=6,
-                ),
-                text_field(
-                    "native_app_code",
-                    "nativeAppCode（可选）",
-                    "留空则走 HMAC 签名续期",
+                    "由一键登录脚本自动写入，通常无需手动填写",
                     password=True,
                     md=6,
                 ),
             ),
-            row(
-                text_field(
-                    "native_app_key",
-                    "nativeAppKey",
-                    "从领克 App 提取",
-                    password=True,
-                    md=6,
-                ),
-                text_field(
-                    "native_app_secret",
-                    "nativeAppSecret",
-                    "从领克 App 提取",
-                    password=True,
-                    md=6,
-                ),
+            alert(
+                "refreshToken / deviceId 由配套的本地一键登录脚本在首次验证后自动写入，"
+                "无需手动复制；应用签名密钥已内置。凭据仅保存在本地插件数据中。"
             ),
-            alert("凭据仅保存在 MoviePilot 插件数据中，不会回显明文；请勿提交到公开仓库。", "warning"),
         ]
 
         return [{
@@ -190,12 +167,8 @@ class LynkCoSignInAssistant(_PluginBase):
             "cron": "0 8 * * *",
             "timeout": 30,
             "article_id": DEFAULT_ARTICLE_ID,
-            "token": "",
             "refresh_token": "",
             "device_id": "",
-            "native_app_key": "",
-            "native_app_secret": "",
-            "native_app_code": "",
         }
 
     def get_service(self) -> List[Dict[str, Any]]:
