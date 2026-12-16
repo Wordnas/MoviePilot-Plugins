@@ -29,8 +29,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
     plugin_version = "2.8.2"
-    plugin_author = "Wordnas"
-    author_url = "https://github.com/Wordnas"
+    plugin_author = "Kuanghom,Wordnas"
+    author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
     plugin_order = 26
     auth_level = 2
