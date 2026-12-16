@@ -21,7 +21,7 @@
     "description": "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空",
     "labels": "HDSky,论坛,下注,倍投,拟人",
     "version": "2.8.2",
-    "icon": "random.png",
+    "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png",
     "author": "Kuanghom,Wordnas",
     "level": 2,
     "system_version": ">=3.0.0",
