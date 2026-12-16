@@ -1,6 +1,6 @@
 # 空论坛掷骰子·自用版
 
-MoviePilot V3 插件。基于社区插件 `HdskyDiceBetNatural` 迁移，改用 `app.sdk` 稳定导入路径，插件 ID 独立为 `HdskyDiceBetNaturalSelfUse`。
+MoviePilot V3 插件。基于社区插件 `HdskyDiceBetNatural`（原作者 `Kuanghom`，https://github.com/Kuanghom/MoviePilot-Plugins）迁移，改用 `app.sdk` 稳定导入路径，插件 ID 独立为 `HdskyDiceBetNaturalSelfUse`。
 
 ## 功能
 
