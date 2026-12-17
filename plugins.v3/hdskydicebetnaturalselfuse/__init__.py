@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.8.2"
+    plugin_version = "2.8.3"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -3301,7 +3301,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     known_ids.add(tid)
 
         tickets_by_day = dict(self.get_data("tickets_by_day") or {})
-        tickets_by_day[today] = count
+        # 修复：计数必须单调不减。站点抓取失败时补录会漏算，若直接用本次
+        # 重算值覆盖，会把已达上限的计数从 3 冲回 2，导致上限判断失效继续下注。
+        # 改为与已存值取较大者，确保当日一旦达标不再回退；跨日因 key 不同自然重置。
+        try:
+            prev_today = int(tickets_by_day.get(today, 0) or 0)
+        except (TypeError, ValueError):
+            prev_today = 0
+        tickets_by_day[today] = max(prev_today, int(count))
         cutoff = (
             datetime.now(tz=pytz.timezone(settings.TZ)) - timedelta(days=60)
         ).strftime("%Y-%m-%d")
