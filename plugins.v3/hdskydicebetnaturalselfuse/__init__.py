@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.9.0"
+    plugin_version = "2.9.1"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -282,6 +282,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 },
             }
         form_content = [
+            # 顶部开关：三个开关同一行且不挂常驻提示，避免提示文字挤在单列下方造成整行错位
             {
                 "component": "VRow",
                 "content": [
@@ -309,8 +310,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                     "model": "notify",
                                     "label": "开启通知",
                                     "color": "info",
-                                    "hint": "下注成功/失败、开奖盈亏、达每日次数或观影券上限停止时推送",
-                                    "persistent-hint": True,
                                 },
                             }
                         ],
@@ -339,19 +338,59 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         "props": {"cols": 12},
                         "content": [
                             {
-                                "component": "VSwitch",
+                                "component": "VAlert",
                                 "props": {
-                                    "model": "pause_until_next_day",
-                                    "label": "中止今日投注（次日恢复）",
-                                    "color": "error",
-                                    "hint": "勾选并保存后立即中止当日投注；次日非休息时段按初始金额自动恢复。该开关一次性，触发后自动复位。",
-                                    "persistent-hint": True,
+                                    "type": "info",
+                                    "variant": "tonal",
+                                    "density": "compact",
+                                    "text": "🔔 通知范围：下注成功/失败、开奖盈亏、达每日次数或观影券上限停止时推送。",
                                 },
                             }
                         ],
                     }
                 ],
             },
+            # 手动中止：开关与说明分行，长提示不再与开关同列挤压
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VSwitch",
+                                "props": {
+                                    "model": "pause_until_next_day",
+                                    "label": "中止今日投注（次日恢复）",
+                                    "color": "error",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VAlert",
+                                "props": {
+                                    "type": "error",
+                                    "variant": "tonal",
+                                    "density": "compact",
+                                    "text": "⏸️ 勾选并保存后立即中止当日投注；次日非休息时段按初始金额自动恢复。该开关为一次性，触发后自动复位。",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            # 站点选择
             {
                 "component": "VRow",
                 "content": [
