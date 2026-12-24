@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.9.1"
+    plugin_version = "2.9.2"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -606,7 +606,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "label": "本轮亏损止损(魔力)",
                                                                                                 "type": "number",
                                                                                                 "placeholder": "不填则不限制",
-                                                                                                "hint": "本轮亏损达该值停止；仅止损次日重置，休息时段暂停则延续",
+                                                                                                "hint": "本轮亏损达该值后按初始金额重新开始；休息时段暂停则延续",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -1713,7 +1713,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
     def _ensure_martingale_day(self, state: Optional[dict] = None, persist: bool = True) -> dict:
         """倍投状态跨日处理。
-        - 止损停注（halted_by_loss=True）：次日完整重置，与前日最后一笔无关；
+        - 历史遗留止损停注标记（halted_by_loss=True）：次日按初始设定完整重置；
         - 休息时段暂停等正常跨日：延续整条倍投链（金额/方向/连败/本轮盈亏），仅更新日期。
         - persist=False：只读计算（详情页用），不写回数据。
         """
@@ -1721,7 +1721,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         today = self._today_str()
         if state.get("date") != today:
             if state.get("halted_by_loss") or state.get("halted_by_manual"):
-                # 场景①：亏损止损 / 用户手动中止 → 次日按初始设定完整重置
+                # 场景①：用户手动中止 / 历史遗留止损停注标记 → 次日按初始设定完整重置
                 was_manual = bool(state.get("halted_by_manual"))
                 state = {
                     "date": today,
@@ -1733,7 +1733,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "halted_by_manual": False,
                 }
                 logger.info(
-                    f"{self.LOG_TAG}倍投{'手动中止' if was_manual else '止损'}后次日重置："
+                    f"{self.LOG_TAG}倍投{'手动中止' if was_manual else '历史止损'}后次日重置："
                     f"金额={self._bet_amount} "
                     f"方向={self._martingale_start_side or '大'}，连败与本轮盈亏清零"
                 )
@@ -1757,42 +1757,49 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return state
 
     def _round_profit(self) -> int:
-        """本轮倍投累计盈亏；仅止损停注后跨日才归零，时段暂停跨日则延续。"""
+        """本轮倍投累计盈亏；触及止损重置后归零，时段暂停跨日则延续。"""
         state = self._ensure_martingale_day()
         try:
             return int(state.get("round_pl") or 0)
         except (TypeError, ValueError):
             return 0
 
-    def _check_pl_stop(self) -> Optional[str]:
-        """本轮倍投亏损触及止损则停注并打标；只有止损才次日重置，时段暂停则延续。"""
+    def _reset_martingale_to_initial(self, current_pl: int, tag: str = ""):
+        """触及止损线后把倍投重置为设定初始值，继续投注（不中止当日投注）。"""
+        st = dict(self.get_data("martingale") or {})
+        new_state = {
+            "date": self._today_str(),
+            "side": self._martingale_start_side or "大",
+            "amount": self._bet_amount,
+            "loss_streak": 0,
+            "round_pl": 0,
+            "halted_by_loss": False,
+            "halted_by_manual": bool(st.get("halted_by_manual")),
+        }
+        self.save_data("martingale", new_state)
+        logger.info(
+            f"{self.LOG_TAG}{tag}本轮亏损 {current_pl:+d} 达止损线，"
+            f"已重置为初始设定：金额={self._bet_amount} 方向={new_state['side']}，继续投注"
+        )
+        self._notify_pl_stop(current_pl, self._stop_loss or 0)
+
+    def _check_pl_stop(self) -> bool:
+        """兜底：本轮亏损触及止损线时重置为设定初始值并继续投注；返回是否发生重置。"""
         profit = self._round_profit()
         if self._stop_loss is not None and profit <= -abs(self._stop_loss):
-            # 打「止损停注」标记，跨日据此区分：仅此情形触发次日重置
-            st = dict(self.get_data("martingale") or {})
-            if not st.get("halted_by_loss"):
-                st["halted_by_loss"] = True
-                st["date"] = self._today_str()
-                self.save_data("martingale", st)
-                logger.info(f"{self.LOG_TAG}已打止损停注标记，次日将重置倍投")
-            self._notify_pl_stop(profit, self._stop_loss)
-            return f"已达本轮止损 {self._stop_loss}（本轮 {profit:+d}）"
-        return None
+            self._reset_martingale_to_initial(profit, "下注前")
+            return True
+        return False
 
     def _notify_pl_stop(self, current: int, limit: int):
-        """因本轮亏损触及止损停止时通知；同一自然日只发一次。"""
-        today = self._today_str()
-        state = dict(self.get_data("limit_stop_notified") or {})
-        if state.get("date") != today:
-            state = {"date": today}
-        if state.get("pl_loss"):
-            return
-        state["pl_loss"] = True
-        self.save_data("limit_stop_notified", state)
-
-        reason = "本轮亏损已达止损线"
-        detail = f"🛡️ 止损线：-{limit}\n💰 本轮盈亏：{current:+d}"
-        title = "【🛡️ 空论坛止损停注】"
+        """本轮亏损触及止损线并重置为初始设定时通知；每次触发均发送。"""
+        reason = "本轮亏损已达止损线，按初始设定重新开始"
+        detail = (
+            f"🛡️ 止损线：-{limit}\n"
+            f"💰 本轮盈亏：{current:+d}\n"
+            f"🔄 重置后：{self._bet_amount} 魔力 · {self._martingale_start_side or '大'}"
+        )
+        title = "【🛡️ 空论坛止损重置】"
 
         self._send_notification(
             title=title,
@@ -1800,16 +1807,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"📢 执行结果\n"
                 f"━━━━━━━━━━\n"
                 f"🕐 时间：{self._now_str()}\n"
-                f"⏸️ 状态：已停止自动下注\n"
+                f"🔄 状态：已重置为初始金额，继续自动下注\n"
                 f"💬 原因：{reason}\n"
                 f"{detail}\n"
                 f"💫 魔力值：{self._bonus_text()}\n"
                 f"━━━━━━━━━━\n"
-                f"ℹ️ 次日重置后自动恢复下注\n"
+                f"ℹ️ 将从初始金额与起始方向开启新一轮\n"
                 f"━━━━━━━━━━"
             ),
         )
-        logger.info(f"{self.LOG_TAG}已通知本轮止损 current={current} limit={limit}")
+        logger.info(f"{self.LOG_TAG}已通知本轮止损重置 current={current} limit={limit}")
 
     # ------------------------------------------------------------------ #
     # 主流程
@@ -1918,9 +1925,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
             return f"已达每日观影券上限 {self._max_daily_tickets}（今日 {tickets_today}）"
 
-        pl_stop = self._check_pl_stop()
-        if pl_stop:
-            return pl_stop
+        # 兜底：若存在历史遗留止损停注状态，按初始设定重置后继续投注
+        self._check_pl_stop()
 
         topics = self._list_forum_topics(pages=2)
         self._refresh_draw_history(topics)
@@ -2059,7 +2065,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     acted.append(f"达每日上限，停止后续多注@#{topic['topic_id']}")
                     break
                 if self._check_pl_stop():
-                    acted.append(f"达本轮止损，停止后续多注@#{topic['topic_id']}")
+                    acted.append(f"达本轮止损，已重置为初始金额@#{topic['topic_id']}")
                     break
                 if idx > 0 and self._reply_interval > 0:
                     wait_s = self._jittered_reply_interval()
@@ -2898,6 +2904,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"本轮盈亏={round_pl:+d}→清零开新一轮"
             )
         else:
+            if self._stop_loss is not None and round_pl <= -abs(self._stop_loss):
+                self._reset_martingale_to_initial(round_pl, "结算后")
+                return
             doubled = self._clamp_amount(prev_amount * 2)
             new_state = {
                 "date": day,
