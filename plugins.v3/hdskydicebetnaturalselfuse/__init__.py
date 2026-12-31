@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：固定起始侧、未中翻倍、开出换边、本轮止损停注；开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.17"
+    plugin_version = "3.0.18"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -817,7 +817,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
         next_run = self._next_cron_time()
         bonus_ser = self._bonus_today_points()
-        h24 = self._last24h_stats(history)
 
         def pl_color(v: float) -> str:
             # 红涨绿跌（A 股习惯）：盈利红、亏损绿；用内联十六进制色，
@@ -827,6 +826,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             if v < 0:
                 return "#2e7d32"
             return "#6b7280"
+
+        # 魔力值卡片副标题：站点官方「投注赌博输赢总盈亏」（红涨绿跌；未解析到显示 —）
+        pl_total = self._official_total_pl()
+        if pl_total is None:
+            pl_sub_text, pl_sub_color = "总盈亏 —", ""
+        else:
+            pl_sub_text, pl_sub_color = f"总盈亏 {pl_total:+,.0f}", pl_color(pl_total)
 
         mode_map = {
             "martingale": "倍投",
@@ -989,18 +995,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     self._metric_card(
                         "魔力值",
                         bonus_text,
-                        f"同步于 {bonus_time}",
+                        pl_sub_text,
                         "deep-purple",
                         "mdi-star-four-points",
                         spark=self._sparkline_svg([p[1] for p in bonus_ser]),
-                    ),
-                    self._metric_card(
-                        "24 小时盈亏",
-                        f"{h24.get('net', 0):+d}",
-                        f"赢 {h24.get('win', 0):+,d} · 输 {h24.get('loss', 0):+,d} · "
-                        f"{h24.get('settled', 0)} 局",
-                        pl_color(h24.get("net", 0)),
-                        "mdi-chart-areaspline",
+                        subtitle_color=pl_sub_color,
                     ),
                     self._metric_card(
                         "今日盈亏",
@@ -1023,6 +1022,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         pl_color(month_pl.get("profit", 0)),
                         "mdi-calendar-month",
                     ),
+                ],
+            },
+            {
+                "component": "VRow",
+                "content": [
                     self._metric_card(
                         "今日下注",
                         str(bets_today)
@@ -1352,6 +1356,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         color: str,
         icon: str,
         spark: str = "",
+        subtitle_color: str = "",
     ) -> dict:
         is_hex = isinstance(color, str) and color.startswith("#")
         hex_style = f"color: {color};" if is_hex else ""
@@ -1389,7 +1394,15 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "div",
-                        "props": {"class": "text-caption text-medium-emphasis"},
+                        "props": (
+                            {
+                                "class": "text-caption font-weight-medium",
+                                "style": f"color: {subtitle_color};",
+                            }
+                            if isinstance(subtitle_color, str)
+                            and subtitle_color.startswith("#")
+                            else {"class": "text-caption text-medium-emphasis"}
+                        ),
                         "text": subtitle,
                     },
                 ],
@@ -1411,7 +1424,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             card_props["color"] = color
         return {
             "component": "VCol",
-            "props": {"cols": 12, "sm": 6, "md": 4, "lg": 2},
+            "props": {"cols": 12, "sm": 6, "md": 3, "lg": 3},
             "content": [
                 {
                     "component": "VCard",
@@ -1430,34 +1443,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if abs(f - round(f)) < 0.05:
             return f"{int(round(f)):,}"
         return f"{f:,.{digits}f}"
-
-    @staticmethod
-    def _last24h_stats(history: List[dict]) -> Dict[str, int]:
-        """近 24 小时已结算局的盈亏汇总（win/loss/net/settled）。"""
-        cutoff = time.time() - 86400
-        win = loss = settled = 0
-        for h in history or []:
-            if not isinstance(h, dict) or h.get("profit") is None:
-                continue
-            t = str(h.get("time") or "")
-            if len(t) < 19:
-                continue
-            try:
-                ts = time.mktime(time.strptime(t[:19], "%Y-%m-%d %H:%M:%S"))
-            except (ValueError, OverflowError):
-                continue
-            if ts < cutoff:
-                continue
-            try:
-                p = int(h.get("profit") or 0)
-            except (TypeError, ValueError):
-                p = 0
-            settled += 1
-            if p > 0:
-                win += p
-            elif p < 0:
-                loss += p
-        return {"win": win, "loss": loss, "net": win + loss, "settled": settled}
 
     @staticmethod
     def _sparkline_svg(values: List[float], w: int = 76, h: int = 30) -> str:
@@ -1591,18 +1576,22 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             + "</svg>"
         )
 
+    def _official_total_pl(self) -> Optional[float]:
+        """站点官方「投注赌博输赢总盈亏」（随投注结算自动更新；未解析到返回 None）。"""
+        try:
+            raw = self.get_data("gamble_pl")
+            if raw is None:
+                return None
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
+
     def _build_bonus_chart_card(self, points: List[tuple]) -> dict:
         """详情页「魔力走势 · 心跳采样」卡片（日间浅色风格，结构对齐原版看板）。"""
         svg = self._bonus_chart_svg(points)
         # 右上角：站点官方「投注赌博输赢总盈亏」+ 百分比
         # 百分比口径 = 总盈亏 / 起始魔力（起始魔力 = 当前魔力 − 总盈亏）
-        pl = None
-        try:
-            pl_raw = self.get_data("gamble_pl")
-            if pl_raw is not None:
-                pl = float(pl_raw)
-        except (TypeError, ValueError):
-            pl = None
+        pl = self._official_total_pl()
         if pl is not None:
             last_v = points[-1][1] if points else None
             if last_v is None:
@@ -2532,6 +2521,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             self._record_bonus_sample(bonus)
             logger.debug(f"{self.LOG_TAG}已同步魔力值={self._bonus_text()}")
         pl = self._parse_gamble_pl_from_html(html)
+        if pl is None and html:
+            try:
+                pl = self._probe_gamble_pl(html)
+            except Exception as e:  # noqa: BLE001  探测失败不影响魔力同步
+                logger.debug(f"{self.LOG_TAG}投注总盈亏探测异常（已忽略）: {e}")
+                pl = None
         if pl is not None:
             first = self.get_data("gamble_pl") is None
             self.save_data("gamble_pl", pl)
@@ -2552,6 +2547,82 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             elif not self.get_data("gamble_pl_missing_warned"):
                 self.save_data("gamble_pl_missing_warned", True)
                 logger.warning(f"{self.LOG_TAG}站点页面未找到「投注赌博输赢总盈亏」字段")
+
+    GAMBLE_HINTS = (
+        "赌", "投注", "骰", "彩", "抽奖", "菠菜", "体育", "gamble", "dice",
+        "casino", "lottery", "roulette", "lucky", "bet.php", "guess",
+    )
+
+    def _gamble_link_candidates(self, html: str) -> List[str]:
+        """从论坛页导航/链接中挑出可能是「投注/赌博」入口的地址（去重，最多 3 个）。"""
+        out: List[str] = []
+        if not html:
+            return out
+        for m in re.finditer(
+            r'<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html, re.S | re.I
+        ):
+            href = (m.group(1) or "").strip()
+            text = re.sub(r"<[^>]+>", "", m.group(2) or "").strip()
+            if not href or href.startswith(("#", "javascript:")):
+                continue
+            probe = (href + " " + text).lower()
+            if not any(k in probe for k in self.GAMBLE_HINTS):
+                continue
+            if "topicid=" in href or href in out:
+                continue
+            out.append(href)
+            if len(out) >= 3:
+                break
+        return out
+
+    def _probe_gamble_pl(self, html: str) -> Optional[float]:
+        """论坛页不含「投注赌博输赢总盈亏」时定位并解析该字段。
+        - 已知入口 gamble_pl_url：每次刷新直接抓取，保证随投注结算更新；
+        - 未知入口：一次性探测（/mybonus.php、/index.php 及页内赌博/投注相关链接），
+          找到即记住入口；未找到则 30 分钟内不再重复探测，避免每轮多抓页面。"""
+        known = str(self.get_data("gamble_pl_url") or "").strip()
+        if known:
+            page = self._get(known)
+            pl = self._parse_gamble_pl_from_html(page or "")
+            if pl is not None:
+                return pl
+            logger.debug(f"{self.LOG_TAG}投注总盈亏入口 {known} 未解析到数值")
+        now_ts = int(time.time())
+        try:
+            last_probe = int(self.get_data("gamble_pl_probe_ts") or 0)
+        except (TypeError, ValueError):
+            last_probe = 0
+        if not known and last_probe and now_ts - last_probe < 1800:
+            return None
+        candidates = ["/mybonus.php", "/index.php"] + self._gamble_link_candidates(html)
+        seen = {known} if known else set()
+        tried: List[str] = []
+        for path in candidates:
+            if path in seen:
+                continue
+            seen.add(path)
+            tried.append(path)
+            try:
+                page = self._get(path)
+            except Exception:  # noqa: BLE001
+                page = None
+            if not page:
+                continue
+            pl = self._parse_gamble_pl_from_html(page)
+            if pl is not None:
+                self.save_data("gamble_pl_url", path)
+                logger.info(f"{self.LOG_TAG}已定位投注总盈亏入口：{path}，当前值={pl:+.0f}")
+                return pl
+            i = page.find("投注赌博")
+            if i >= 0:
+                logger.info(
+                    f"{self.LOG_TAG}投注总盈亏探测片段 {path}: "
+                    f"{page[max(0, i - 100):i + 260]!r}"
+                )
+        if not known:
+            self.save_data("gamble_pl_probe_ts", now_ts)
+            logger.info(f"{self.LOG_TAG}投注总盈亏探测完成（暂未找到）：已试={tried}")
+        return None
 
     def _record_bonus_sample(self, bonus: float):
         """记录魔力值心跳采样，供详情页走势图使用（最多保留 7 天）。"""
