@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：固定起始侧、未中翻倍、开出换边、本轮止损停注；开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.18"
+    plugin_version = "3.0.19"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -85,6 +85,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # 发帖下限 3 分：兼顾窗口覆盖与不贴开奖线；再小会贴近开奖、风险上升
     _bet_before_draw_min = 3
     _bet_before_draw_max = 10
+    # 站点官方「投注赌博输赢总盈亏」初始值（官网 2027-01-01 原始数据：64214）
+    GAMBLE_PL_SEED = 64214.0
     DRAW_CYCLE_MAX_MIN = 10          # 站点倒计时约 10 分，封顶不变
     _idle_hours = "2-7"              # 休息时段：暂停下注，同时不清理评分短讯
     _one_topic_per_run = True
@@ -181,6 +183,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
         self._idle_hours = self._cfg_str(config, "idle_hours", "2-7")
         self._one_topic_per_run = bool(config.get("one_topic_per_run", True))
+        # 官方总盈亏：首次运行写入官网初始值；此后每次结算按本局盈亏增量维护，
+        # 若站点页解析到实时官方值则以站点为准（覆盖后继续按结算增量维护）。
+        if self.get_data("gamble_pl") is None:
+            self.save_data("gamble_pl", self.GAMBLE_PL_SEED)
+            self.save_data("gamble_pl_time", self._now_str())
         try:
             self._username = str(self.get_data("username") or "").strip()
         except Exception as e:  # noqa: BLE001
@@ -1576,6 +1583,23 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             + "</svg>"
         )
 
+    def _adjust_gamble_pl(self, delta: int):
+        """官方总盈亏增量维护：每次结算把本局盈亏（已结算 profit）计入。"""
+        try:
+            delta_v = float(delta)
+        except (TypeError, ValueError):
+            return
+        if not delta_v:
+            return
+        cur = self._official_total_pl()
+        if cur is None:
+            cur = float(self.GAMBLE_PL_SEED)
+        try:
+            self.save_data("gamble_pl", float(cur) + delta_v)
+            self.save_data("gamble_pl_time", self._now_str())
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"{self.LOG_TAG}官方总盈亏增量更新失败（已忽略）: {e}")
+
     def _official_total_pl(self) -> Optional[float]:
         """站点官方「投注赌博输赢总盈亏」（随投注结算自动更新；未解析到返回 None）。"""
         try:
@@ -2579,7 +2603,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         """论坛页不含「投注赌博输赢总盈亏」时定位并解析该字段。
         - 已知入口 gamble_pl_url：每次刷新直接抓取，保证随投注结算更新；
         - 未知入口：一次性探测（/mybonus.php、/index.php 及页内赌博/投注相关链接），
-          找到即记住入口；未找到则 30 分钟内不再重复探测，避免每轮多抓页面。"""
+          找到即记住入口；未找到则 6 小时内不再重复探测，避免每轮多抓页面。"""
         known = str(self.get_data("gamble_pl_url") or "").strip()
         if known:
             page = self._get(known)
@@ -2592,7 +2616,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             last_probe = int(self.get_data("gamble_pl_probe_ts") or 0)
         except (TypeError, ValueError):
             last_probe = 0
-        if not known and last_probe and now_ts - last_probe < 1800:
+        if not known and last_probe and now_ts - last_probe < 21600:
             return None
         candidates = ["/mybonus.php", "/index.php"] + self._gamble_link_candidates(html)
         seen = {known} if known else set()
@@ -3828,6 +3852,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         logger.info(f"{self.LOG_TAG}同步完成，新结算通知 {len(newly_settled)} 条")
         flags_dirty = False
         for item in newly_settled:
+            if not item.get("pl_applied"):
+                try:
+                    _pl_delta = int(item.get("profit") or 0)
+                except (TypeError, ValueError):
+                    _pl_delta = 0
+                self._adjust_gamble_pl(_pl_delta)
+                item["pl_applied"] = True
+                flags_dirty = True
             if (item.get("mode") or "").lower() == "martingale" and not item.get("mg_applied"):
                 try:
                     self._update_martingale_after_settle(item)
