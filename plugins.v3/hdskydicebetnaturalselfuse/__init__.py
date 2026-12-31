@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：固定起始侧、未中翻倍、开出换边、本轮止损停注；开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.16"
+    plugin_version = "3.0.17"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -83,7 +83,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _history_days = 90
     # 开奖时间窗（距开奖剩余分钟）
     # 发帖下限 3 分：兼顾窗口覆盖与不贴开奖线；再小会贴近开奖、风险上升
-    _bet_before_draw_min = 8
+    _bet_before_draw_min = 3
     _bet_before_draw_max = 10
     DRAW_CYCLE_MAX_MIN = 10          # 站点倒计时约 10 分，封顶不变
     _idle_hours = "2-7"              # 休息时段：暂停下注，同时不清理评分短讯
@@ -174,7 +174,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._martingale_start_side = side if side in ("大", "小") else "大"
         self._auto_delete_rating_pm = bool(config.get("auto_delete_rating_pm", True))
         self._history_days = self._cfg_int(config, "history_days", 90, 7, 3650)
-        self._bet_before_draw_min = self._cfg_int(config, "bet_before_draw_min", 8, 0, 10)  # 推荐 3，仅提示不强制
+        self._bet_before_draw_min = self._cfg_int(config, "bet_before_draw_min", 3, 0, 10)  # 默认 3（与表单默认一致）
         self._bet_before_draw_max = max(
             self._bet_before_draw_min,
             self._cfg_int(config, "bet_before_draw_max", 10, 0, 10),
@@ -527,7 +527,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "reply_interval",
                                                                                                 "label": "同帖多注间隔(秒)",
                                                                                                 "type": "number",
-                                                                                                "hint": "同一帖连续回复间隔，默认 30",
+                                                                                                "hint": "仅同帖多注时生效；纯倍投每轮只下一注，此项不生效",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -698,6 +698,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "props": {
                                                                                                 "model": "one_topic_per_run",
                                                                                                 "label": "每轮最多下一帖",
+                                                                                                "hint": "纯倍投每轮天然只下一帖，此项恒成立（保留兼容）",
+                                                                                                "persistent-hint": True,
                                                                                                 "color": "primary"
                                                                                 }
                                                                 }
@@ -814,7 +816,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             else "—"
         )
         next_run = self._next_cron_time()
-        bonus_ser = self._bonus_series_points()
+        bonus_ser = self._bonus_today_points()
         h24 = self._last24h_stats(history)
 
         def pl_color(v: float) -> str:
@@ -1051,7 +1053,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     self._metric_card(
                         "本轮止损",
                         f"-{self._stop_loss}" if self._stop_loss is not None else "—",
-                        f"本轮盈亏 {self._round_profit():+d}",
+                        f"本轮盈亏 {self._round_profit(persist=False):+d}",
                         "secondary",
                         "mdi-shield-check",
                     ),
@@ -1592,25 +1594,39 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _build_bonus_chart_card(self, points: List[tuple]) -> dict:
         """详情页「魔力走势 · 心跳采样」卡片（日间浅色风格，结构对齐原版看板）。"""
         svg = self._bonus_chart_svg(points)
-        if svg:
-            first_v = points[0][1]
-            last_v = points[-1][1]
-            diff = last_v - first_v
-            pct = (diff / first_v * 100) if first_v else 0.0
-            if diff > 0:  # 红涨绿跌
-                delta_color, delta_bg = "#c62828", "rgba(239,83,80,.12)"
-            elif diff < 0:
-                delta_color, delta_bg = "#2e7d32", "rgba(76,175,80,.12)"
+        # 右上角：站点官方「投注赌博输赢总盈亏」+ 百分比
+        # 百分比口径 = 总盈亏 / 起始魔力（起始魔力 = 当前魔力 − 总盈亏）
+        pl = None
+        try:
+            pl_raw = self.get_data("gamble_pl")
+            if pl_raw is not None:
+                pl = float(pl_raw)
+        except (TypeError, ValueError):
+            pl = None
+        if pl is not None:
+            last_v = points[-1][1] if points else None
+            if last_v is None:
+                try:
+                    last_v = float(self.get_data("bonus"))
+                except (TypeError, ValueError):
+                    last_v = None
+            base = (last_v - pl) if last_v is not None else 0.0
+            pct = (pl / base * 100.0) if base > 0 else None
+            if pl > 0:  # 红涨绿跌
+                pl_color, pl_bg = "#c62828", "rgba(239,83,80,.12)"
+            elif pl < 0:
+                pl_color, pl_bg = "#2e7d32", "rgba(76,175,80,.12)"
             else:
-                delta_color, delta_bg = "#6b7280", "rgba(107,114,128,.12)"
-            delta_txt = f"{diff:+,.1f}" if abs(diff) < 1000 else f"{diff:+,.0f}"
+                pl_color, pl_bg = "#6b7280", "rgba(107,114,128,.12)"
+            pct_txt = f"{pct:+.2f}%" if pct is not None else "—"
             meta = (
-                f'<span>起点 <b style="color:#1f2937">{self._fmt_magic(first_v)}</b></span>'
-                '<span style="color:#9ca3af">→</span>'
-                f'<span>当前 <b style="color:#b45309">{self._fmt_magic(last_v)}</b></span>'
-                f'<span style="background:{delta_bg};color:{delta_color};padding:2px 8px;'
-                f'border-radius:99px;font-weight:600">{delta_txt} ({pct:+.1f}%)</span>'
+                f'<span>总盈亏 <b style="color:{pl_color}">{pl:+,.0f}</b></span>'
+                f'<span style="background:{pl_bg};color:{pl_color};padding:2px 8px;'
+                f'border-radius:99px;font-weight:600">{pct_txt}</span>'
             )
+        else:
+            meta = '<span>总盈亏 <b style="color:#6b7280">—</b></span>'
+        if svg:
             body = svg
             legend = (
                 '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;'
@@ -1618,15 +1634,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
                 'background:#e0a92e;margin-right:5px"></i>魔力（结算后跳变）</span>'
                 '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
-                'background:rgba(148,163,184,.5);margin-right:5px"></i>每轮定时采样</span>'
+                'background:rgba(148,163,184,.5);margin-right:5px"></i>今日 00:00 起每轮定时采样</span>'
                 "</div>"
             )
         else:
-            meta = ""
             body = (
                 '<div style="height:150px;display:flex;align-items:center;justify-content:center;'
                 'color:#9ca3af;font-size:13px">数据积累中：每次任务同步魔力值后记录一次心跳采样，'
-                "积累 2 个点后显示走势…</div>"
+                "今日积累 2 个点后显示走势…</div>"
             )
             legend = ""
         html = (
@@ -1652,40 +1667,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "component": "VCol",
                     "props": {"cols": 12},
                     "content": [{"component": "div", "html": html}],
-                }
-            ],
-        }
-
-    @staticmethod
-    def _summary_card(title: str, summary: Dict[str, Any], color: str) -> dict:
-        profit = summary.get("profit", 0)
-        return {
-            "component": "VCol",
-            "props": {"cols": 12, "md": 3},
-            "content": [
-                {
-                    "component": "VCard",
-                    "props": {"variant": "tonal", "color": color},
-                    "content": [
-                        {
-                            "component": "VCardText",
-                            "content": [
-                                {"component": "div", "props": {"class": "text-subtitle-2"}, "text": title},
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-h5"},
-                                    "text": f"{profit:+d}",
-                                },
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-caption"},
-                                    "text": f"下注 {summary.get('bets', 0)} 次 | "
-                                    f"已结算 {summary.get('settled', 0)} | "
-                                    f"胜 {summary.get('wins', 0)} 负 {summary.get('losses', 0)}",
-                                },
-                            ],
-                        }
-                    ],
                 }
             ],
         }
@@ -1850,6 +1831,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "round_pl": 0,
                     "halted_by_loss": False,
                     "halted_by_manual": False,
+                    "halt_reset_date": today,
                 }
                 logger.info(
                     f"{self.LOG_TAG}倍投{'手动中止' if was_manual else '止损停注'}后次日重置："
@@ -1866,6 +1848,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 state.setdefault("round_pl", 0)
                 state["halted_by_loss"] = False
                 state["halted_by_manual"] = False
+                state["halt_reset_date"] = ""
                 logger.info(
                     f"{self.LOG_TAG}倍投跨日延续（非止损）：金额={state['amount']} "
                     f"方向={state['side']} streak={state['loss_streak']} "
@@ -1875,30 +1858,51 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 self.save_data("martingale", state)
         return state
 
-    def _round_profit(self) -> int:
-        """本轮倍投累计盈亏；仅止损停注后跨日才归零，时段暂停跨日则延续。"""
-        state = self._ensure_martingale_day()
+    def _round_profit(self, persist: bool = True) -> int:
+        """本轮倍投累计盈亏；仅止损停注后跨日才归零，时段暂停跨日则延续。
+        persist=False：纯读取（详情页用），不写库、不重复打跨日日志。"""
+        state = self._ensure_martingale_day(persist=persist)
         try:
             return int(state.get("round_pl") or 0)
         except (TypeError, ValueError):
             return 0
 
-    def _check_pl_stop(self) -> Optional[str]:
-        """本轮倍投亏损触及止损则停注并打标；只有止损才次日重置，时段暂停则延续。"""
+    def _check_pl_stop(self, next_amount: Optional[int] = None) -> Optional[str]:
+        """本轮倍投亏损触及止损则停注并打标；只有止损才次日重置，时段暂停则延续。
+        next_amount：下注前预判——若「本轮盈亏 − 计划注额」也会触线，
+        则在真正下注前提前拦截，避免实际亏损超调一注。"""
         profit = self._round_profit()
-        if self._stop_loss is not None and profit <= -abs(self._stop_loss):
-            # 打「止损停注」标记，跨日据此区分：仅此情形触发次日重置
-            st = dict(self.get_data("martingale") or {})
-            if not st.get("halted_by_loss"):
-                st["halted_by_loss"] = True
-                st["date"] = self._today_str()
-                self.save_data("martingale", st)
-                logger.info(f"{self.LOG_TAG}已打止损停注标记，次日将重置倍投")
+        if self._stop_loss is None:
+            return None
+        limit = abs(self._stop_loss)
+        planned = None
+        if next_amount is not None:
+            try:
+                planned = int(next_amount)
+            except (TypeError, ValueError):
+                planned = None
+        projected = (profit - planned) if planned else None
+        realized_hit = profit <= -limit
+        projected_hit = projected is not None and projected <= -limit
+        if not (realized_hit or projected_hit):
+            return None
+        # 打「止损停注」标记，跨日据此区分：仅此情形触发次日重置
+        st = dict(self.get_data("martingale") or {})
+        if not st.get("halted_by_loss"):
+            st["halted_by_loss"] = True
+            st["date"] = self._today_str()
+            self.save_data("martingale", st)
+            logger.info(f"{self.LOG_TAG}已打止损停注标记，次日将重置倍投")
+        if realized_hit:
             self._try_notify(self._notify_pl_stop, profit, self._stop_loss)
             return f"已达本轮止损 {self._stop_loss}（本轮 {profit:+d}）"
-        return None
+        self._try_notify(self._notify_pl_stop, profit, self._stop_loss, planned)
+        return (
+            f"预判触及本轮止损 {self._stop_loss}（本轮 {profit:+d}，下一注 {planned} "
+            f"若输将达 {projected:+d}），提前停注"
+        )
 
-    def _notify_pl_stop(self, current: int, limit: int):
+    def _notify_pl_stop(self, current: int, limit: int, planned: Optional[int] = None):
         """因本轮亏损触及止损停止时通知；同一自然日只发一次。"""
         today = self._today_str()
         state = dict(self.get_data("limit_stop_notified") or {})
@@ -1911,6 +1915,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
         reason = "本轮亏损已达止损线"
         detail = f"🛡️ 止损线：-{limit}\n💰 本轮盈亏：{current:+d}"
+        if planned is not None:
+            detail += (
+                f"\n🎯 下一注：{int(planned)}（预判若输将达 {current - int(planned):+d}，"
+                "已提前拦截）"
+            )
         title = "【🛡️ 空论坛止损停注】"
 
         self._send_notification(
@@ -2071,10 +2080,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._refresh_draw_history(topics)
         open_topics = [t for t in topics if t.get("open")]
         open_topics = [t for t in open_topics if self._topic_in_select_window(t)]
+        win_lo, win_hi = self._window_bounds()
         logger.info(
             f"{self.LOG_TAG}论坛主题: 解析={len(topics)}，可下注={len(open_topics)}，"
             f"已开奖={sum(1 for t in topics if t.get('result'))}"
-            f"，时间窗={self._bet_before_draw_min}-{self._effective_draw_max_min():g}分"
+            f"，时间窗={win_lo:g}-{win_hi:g}分"
         )
         for t in topics[:8]:
             logger.debug(
@@ -2125,7 +2135,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         self._max_daily_tickets,
                     )
                     break
-            if self._check_pl_stop():
+            stop_now = self._check_pl_stop()
+            if stop_now:
+                acted.append(stop_now)
                 break
 
             # 二次确认帖内是否已下注 / 是否已锁定
@@ -2184,8 +2196,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     )
                     acted.append(f"达每日上限，停止后续多注@#{topic['topic_id']}")
                     break
-                if self._check_pl_stop():
-                    acted.append(f"达本轮止损，停止后续多注@#{topic['topic_id']}")
+                stop_before = self._check_pl_stop(amount)
+                if stop_before:
+                    acted.append(f"{stop_before}，停止下注@#{topic['topic_id']}")
                     break
                 if idx > 0 and self._reply_interval > 0:
                     wait_s = max(1, int(self._reply_interval))
@@ -2511,14 +2524,34 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return False
 
     def _refresh_bonus_from_html(self, html: str):
-        """从空论坛首页（NexusPHP 信息栏）解析并缓存当前魔力值。"""
+        """从空论坛首页（NexusPHP 信息栏）解析并缓存当前魔力值与站点投注总盈亏。"""
         bonus = self._parse_bonus_from_html(html)
-        if bonus is None:
-            return
-        self.save_data("bonus", bonus)
-        self.save_data("bonus_time", self._now_str())
-        self._record_bonus_sample(bonus)
-        logger.debug(f"{self.LOG_TAG}已同步魔力值={self._bonus_text()}")
+        if bonus is not None:
+            self.save_data("bonus", bonus)
+            self.save_data("bonus_time", self._now_str())
+            self._record_bonus_sample(bonus)
+            logger.debug(f"{self.LOG_TAG}已同步魔力值={self._bonus_text()}")
+        pl = self._parse_gamble_pl_from_html(html)
+        if pl is not None:
+            first = self.get_data("gamble_pl") is None
+            self.save_data("gamble_pl", pl)
+            self.save_data("gamble_pl_time", self._now_str())
+            if self.get_data("gamble_pl_missing_warned"):
+                self.save_data("gamble_pl_missing_warned", False)
+            if first:
+                logger.info(f"{self.LOG_TAG}已解析站点投注总盈亏={pl:+.0f}")
+            logger.debug(f"{self.LOG_TAG}已同步站点投注总盈亏={pl:+.0f}")
+        elif html:
+            if "投注赌博输赢总盈亏" in html:
+                if not self.get_data("gamble_pl_warned"):
+                    self.save_data("gamble_pl_warned", True)
+                    i = html.find("投注赌博输赢总盈亏")
+                    logger.warning(
+                        f"{self.LOG_TAG}投注总盈亏解析失败，片段: {html[max(0, i - 80):i + 200]!r}"
+                    )
+            elif not self.get_data("gamble_pl_missing_warned"):
+                self.save_data("gamble_pl_missing_warned", True)
+                logger.warning(f"{self.LOG_TAG}站点页面未找到「投注赌博输赢总盈亏」字段")
 
     def _record_bonus_sample(self, bonus: float):
         """记录魔力值心跳采样，供详情页走势图使用（最多保留 7 天）。"""
@@ -2557,12 +2590,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         except Exception as e:  # noqa: BLE001
             logger.debug(f"{self.LOG_TAG}魔力采样失败（已忽略）: {e}")
 
-    def _bonus_series_points(self, hours: int = 24) -> List[tuple]:
-        """读取近 N 小时的心跳采样（升序 [(ts, value)]，最多 120 点）。"""
+    def _bonus_series_since(self, cutoff: int) -> List[tuple]:
+        """读取 ts >= cutoff 的心跳采样（升序 [(ts, value)]，最多 120 点）。"""
         raw = self.get_data("bonus_series") or []
         if not isinstance(raw, list):
             return []
-        cutoff = int(time.time()) - max(1, int(hours)) * 3600
         pts = []
         for p in raw:
             if not isinstance(p, (list, tuple)) or len(p) < 2:
@@ -2582,6 +2614,32 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 sampled.append(pts[-1])
             pts = sampled
         return pts
+
+    def _bonus_series_points(self, hours: int = 24) -> List[tuple]:
+        """读取近 N 小时的心跳采样（升序 [(ts, value)]，最多 120 点）。"""
+        return self._bonus_series_since(int(time.time()) - max(1, int(hours)) * 3600)
+
+    def _bonus_today_points(self) -> List[tuple]:
+        """读取今日（当日 00:00 起）的心跳采样；曲线起点固定为今日零点。"""
+        lt = time.localtime()
+        day_start = int(
+            time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+        )
+        return self._bonus_series_since(day_start)
+
+    @classmethod
+    def _parse_gamble_pl_from_html(cls, html: str) -> Optional[float]:
+        """解析站点信息栏「投注赌博输赢总盈亏」（官网原始数据，随投注结算自动变化）。"""
+        if not html:
+            return None
+        m = re.search(
+            r"投注赌博输赢总盈亏[^0-9\-−+]{0,120}?([+\-−]?[\d,]+(?:\.\d+)?)",
+            html,
+            re.S,
+        )
+        if not m:
+            return None
+        return cls._to_bonus_float(m.group(1).replace("−", "-"))
 
     @classmethod
     def _parse_bonus_from_html(cls, html: str) -> Optional[float]:
@@ -3086,10 +3144,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     break
         return entries[:limit]
 
-    def _collect_result_history(self, recent_topics: List[Dict[str, Any]]) -> List[str]:
-        """收集最近 N 轮已开奖结果（论坛列表顺序≈新→旧）。"""
-        return [e["result"] for e in self._collect_result_entries(recent_topics)]
-
     def _refresh_draw_history(self, recent_topics: List[Dict[str, Any]]):
         """刷新开奖历史缓存：固定保留最近 100 局（抓取不足时用旧缓存补齐）。"""
         entries = self._collect_result_entries(recent_topics, limit=100)
@@ -3166,7 +3220,18 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _update_martingale_after_settle(self, item: Dict[str, Any]):
         if (item.get("mode") or "").lower() != "martingale":
             return
+        today = self._today_str()
         state = self._ensure_martingale_day()
+        bet_date = str(item.get("date") or "").strip()
+        if bet_date and bet_date < today and state.get("halt_reset_date") == today:
+            # 昨日已止损停注/手动中止，今日倍投链已按初始值重置：
+            # 昨日在途单只计账（盈亏已写入 history 并通知），不推进今日新链，
+            # 避免次日首注被昨日未结算单翻倍/带偏方向。
+            logger.info(
+                f"{self.LOG_TAG}跨日未结算单（{bet_date}）仅计账，不推进今日重置后的倍投链："
+                f"{item.get('bet_type')} {item.get('amount')} 盈亏={item.get('profit')}"
+            )
+            return
         side = item.get("bet_type") or state.get("side") or self._martingale_start_side or "大"
         if side not in self.BET_SIDES:
             side = "大"
@@ -3191,6 +3256,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "round_pl": 0,
                 "halted_by_loss": False,
                 "halted_by_manual": bool(state.get("halted_by_manual")),
+                "halt_reset_date": state.get("halt_reset_date") or "",
             }
             logger.info(
                 f"{self.LOG_TAG}倍投开出：{side}→换边{new_side}，金额回默认 {self._bet_amount} "
@@ -3206,6 +3272,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "round_pl": round_pl,
                 "halted_by_loss": bool(state.get("halted_by_loss")),
                 "halted_by_manual": bool(state.get("halted_by_manual")),
+                "halt_reset_date": state.get("halt_reset_date") or "",
             }
             logger.info(
                 f"{self.LOG_TAG}倍投未中：保持{side}，金额 {prev_amount}→{doubled} "
@@ -3811,15 +3878,24 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         """窗口上限封顶到站点真实节奏（相邻开奖约 11 分钟）。"""
         return float(min(self._bet_before_draw_max, self.DRAW_CYCLE_MAX_MIN))
 
+    def _window_bounds(self) -> Tuple[float, float]:
+        """下注时间窗的统一上下限（选题与发帖共用同一套判定）：
+        - 上限封顶站点真实节奏（相邻开奖约 11 分钟）；
+        - 下限=配置的最早分钟；若下限不小于上限（如 10/10、9/9），
+          归一为 [hi-1, hi]，避免窗口退化为空集（旧版选题归一、发帖未归一，
+          会出现「选中却永远被拒：已离开下注时间窗」的死区）。"""
+        hi = self._effective_draw_max_min()
+        lo = float(self._bet_before_draw_min)
+        if lo >= hi:
+            lo = max(0.0, hi - 1.0)
+        return lo, hi
+
     def _topic_in_select_window(self, topic: Dict[str, Any]) -> bool:
         """选题窗口：距开奖剩余分钟需落在 [下限, 上限] 内，避免贴开奖线或过早。"""
         mins = self._topic_remain_min(topic)
         if mins is None:
             return True
-        hi = self._effective_draw_max_min()
-        lo = float(self._bet_before_draw_min)
-        if lo >= hi:
-            lo = max(1.0, hi - 1.0)
+        lo, hi = self._window_bounds()
         ok = lo <= mins <= hi
         if not ok:
             logger.debug(
@@ -3829,13 +3905,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return ok
 
     def _topic_in_bet_window(self, topic: Dict[str, Any]) -> bool:
-        """发帖窗口：下限=基础下限，上限封顶真实节奏。
-        选题端已预留延迟缓冲，此处仅防止延迟超预期后撞开奖。"""
+        """发帖窗口：与选题窗口共用 _window_bounds()，仅防止延迟超预期后撞开奖。"""
         mins = self._topic_remain_min(topic)
         if mins is None:
             return True
-        lo = self._bet_before_draw_min
-        hi = self._effective_draw_max_min()
+        lo, hi = self._window_bounds()
         ok = lo <= mins <= hi
         if not ok:
             logger.debug(
