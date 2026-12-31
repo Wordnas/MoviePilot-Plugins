@@ -25,12 +25,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，保留拟人节奏与浏览路径。"""
 
     plugin_name = "空论坛掷骰子·自用版"
-    plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；评分短讯每日清空"
+    plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "2.9.1"
-    plugin_author = "Wordnas"
-    author_url = "https://github.com/Wordnas"
+    plugin_version = "3.0.0"
+    plugin_author = "Kuanghom,Wordnas"
+    author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
     plugin_order = 26
     auth_level = 2
@@ -63,6 +63,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _enabled = False
     _notify = False
     _onlyonce = False
+    _pause_until_next_day = False  # 一次性：中止当日投注，次日非休息时段恢复
     _cron = "*/3 * * * *"  # 推荐 */3：频次与拟人的平衡点；实际以 MP 已保存配置为准（fallback */5）
     _site_id: Optional[int] = None
     _cookie = ""
@@ -148,6 +149,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._enabled = bool(config.get("enabled"))
         self._notify = bool(config.get("notify"))
         self._onlyonce = bool(config.get("onlyonce"))
+        self._pause_until_next_day = bool(config.get("pause_until_next_day", False))
         self._cron = str(self._cfg(config, "cron", "*/5 * * * *")).strip()  # 推荐 */3，仅提示不强制
         self._site_id = self._normalize_site_id(config.get("site_id"))
         self._bet_mode = "martingale"  # 固定为倍投模式
@@ -245,6 +247,42 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 self._scheduler.start()
                 logger.info(f"{self.LOG_TAG}已加入立即执行任务")
 
+        # 一次性开关：用户勾选「中止今日投注」→ 打停注标记 + 自动复位开关
+        if self._pause_until_next_day and self._enabled:
+            config["pause_until_next_day"] = False
+            self.update_config(config)
+            self._activate_manual_pause()
+
+    def _activate_manual_pause(self):
+        """用户主动中止当日投注：打 halted_by_manual 标记，次日跨日按初始金额重置恢复。"""
+        st = dict(self.get_data("martingale") or {})
+        st["halted_by_manual"] = True
+        st["date"] = self._today_str()
+        self.save_data("martingale", st)
+        logger.info(f"{self.LOG_TAG}已手动中止当日投注，次日非休息时段按初始金额恢复")
+        self._notify_manual_pause()
+
+    def _notify_manual_pause(self):
+        """手动中止当日投注时推送一次通知。"""
+        if not self._notify:
+            return
+        title = "【⏸️ 空论坛已中止今日投注】"
+        text = (
+            f"📢 执行结果\n"
+            f"━━━━━━━━━━\n"
+            f"🕐 时间：{self._now_str()}\n"
+            f"⏸️ 状态：已中止今日投注\n"
+            f"💬 原因：用户主动中止\n"
+            f"━━━━━━━━━━\n"
+            f"ℹ️ 次日非休息时段将按初始金额自动恢复\n"
+            f"━━━━━━━━━━"
+        )
+        try:
+            self._send_notification(title=title, text=text)
+            logger.info(f"{self.LOG_TAG}已通知手动中止今日投注")
+        except Exception as e:
+            logger.warning(f"{self.LOG_TAG}手动中止通知失败: {e}")
+
     def get_state(self) -> bool:
         return self._enabled
 
@@ -298,6 +336,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 },
             }
         form_content = [
+            # 顶部开关：三个开关同一行且不挂常驻提示，避免提示文字挤在单列下方造成整行错位
             {
                 "component": "VRow",
                 "content": [
@@ -325,8 +364,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                     "model": "notify",
                                     "label": "开启通知",
                                     "color": "info",
-                                    "hint": "下注成功/失败、开奖盈亏、达每日次数或观影券上限停止时推送",
-                                    "persistent-hint": True,
                                 },
                             }
                         ],
@@ -347,6 +384,67 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                 ],
             },
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VAlert",
+                                "props": {
+                                    "type": "info",
+                                    "variant": "tonal",
+                                    "density": "compact",
+                                    "text": "🔔 通知范围：下注成功/失败、开奖盈亏、达每日次数或观影券上限停止时推送。",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            # 手动中止：开关与说明分行，长提示不再与开关同列挤压
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VSwitch",
+                                "props": {
+                                    "model": "pause_until_next_day",
+                                    "label": "中止今日投注（次日恢复）",
+                                    "color": "error",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VAlert",
+                                "props": {
+                                    "type": "error",
+                                    "variant": "tonal",
+                                    "density": "compact",
+                                    "text": "⏸️ 勾选并保存后立即中止当日投注；次日非休息时段按初始金额自动恢复。该开关为一次性，触发后自动复位。",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            # 站点选择
             {
                 "component": "VRow",
                 "content": [
@@ -562,7 +660,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "label": "本轮亏损止损(魔力)",
                                                                                                 "type": "number",
                                                                                                 "placeholder": "不填则不限制",
-                                                                                                "hint": "本轮亏损达该值停止；仅止损次日重置，休息时段暂停则延续",
+                                                                                                "hint": "本轮亏损达该值后按初始金额重新开始；休息时段暂停则延续",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -906,6 +1004,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "enabled": False,
             "notify": True,
             "onlyonce": False,
+            "pause_until_next_day": False,
             "site_id": self._site_id,
             "bet_amount": 500,
             "martingale_start_side": "大",
@@ -1683,15 +1782,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
     def _ensure_martingale_day(self, state: Optional[dict] = None, persist: bool = True) -> dict:
         """倍投状态跨日处理。
-        - 止损停注（halted_by_loss=True）：次日完整重置，与前日最后一笔无关；
+        - 历史遗留止损停注标记（halted_by_loss=True）：次日按初始设定完整重置；
         - 休息时段暂停等正常跨日：延续整条倍投链（金额/方向/连败/本轮盈亏），仅更新日期。
         - persist=False：只读计算（详情页用），不写回数据。
         """
         state = dict(state if state is not None else (self.get_data("martingale") or {}))
         today = self._today_str()
         if state.get("date") != today:
-            if state.get("halted_by_loss"):
-                # 场景①：亏损触及止损而停注 → 次日按设置值重新开始
+            if state.get("halted_by_loss") or state.get("halted_by_manual"):
+                # 场景①：用户手动中止 / 历史遗留止损停注标记 → 次日按初始设定完整重置
+                was_manual = bool(state.get("halted_by_manual"))
                 state = {
                     "date": today,
                     "side": self._martingale_start_side or "大",
@@ -1700,9 +1800,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "round_pl": 0,
                     "halted_by_loss": False,
                     "cooldown_until": 0,
+                    "halted_by_manual": False,
                 }
                 logger.info(
-                    f"{self.LOG_TAG}倍投止损后次日重置：金额={self._bet_amount} "
+                    f"{self.LOG_TAG}倍投{'手动中止' if was_manual else '历史止损'}后次日重置："
+                    f"金额={self._bet_amount} "
                     f"方向={self._martingale_start_side or '大'}，连败与本轮盈亏清零"
                 )
             else:
@@ -1715,6 +1817,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 state.setdefault("round_pl", 0)
                 state.setdefault("cooldown_until", 0)
                 state["halted_by_loss"] = False
+                state["halted_by_manual"] = False
                 logger.info(
                     f"{self.LOG_TAG}倍投跨日延续（非止损）：金额={state['amount']} "
                     f"方向={state['side']} streak={state['loss_streak']} "
@@ -1725,42 +1828,49 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return state
 
     def _round_profit(self) -> int:
-        """本轮倍投累计盈亏；仅止损停注后跨日才归零，时段暂停跨日则延续。"""
+        """本轮倍投累计盈亏；触及止损重置后归零，时段暂停跨日则延续。"""
         state = self._ensure_martingale_day()
         try:
             return int(state.get("round_pl") or 0)
         except (TypeError, ValueError):
             return 0
 
-    def _check_pl_stop(self) -> Optional[str]:
-        """本轮倍投亏损触及止损则停注并打标；只有止损才次日重置，时段暂停则延续。"""
+    def _reset_martingale_to_initial(self, current_pl: int, tag: str = ""):
+        """触及止损线后把倍投重置为设定初始值，继续投注（不中止当日投注）。"""
+        st = dict(self.get_data("martingale") or {})
+        new_state = {
+            "date": self._today_str(),
+            "side": self._martingale_start_side or "大",
+            "amount": self._bet_amount,
+            "loss_streak": 0,
+            "round_pl": 0,
+            "halted_by_loss": False,
+            "halted_by_manual": bool(st.get("halted_by_manual")),
+        }
+        self.save_data("martingale", new_state)
+        logger.info(
+            f"{self.LOG_TAG}{tag}本轮亏损 {current_pl:+d} 达止损线，"
+            f"已重置为初始设定：金额={self._bet_amount} 方向={new_state['side']}，继续投注"
+        )
+        self._notify_pl_stop(current_pl, self._stop_loss or 0)
+
+    def _check_pl_stop(self) -> bool:
+        """兜底：本轮亏损触及止损线时重置为设定初始值并继续投注；返回是否发生重置。"""
         profit = self._round_profit()
         if self._stop_loss is not None and profit <= -abs(self._stop_loss):
-            # 打「止损停注」标记，跨日据此区分：仅此情形触发次日重置
-            st = dict(self.get_data("martingale") or {})
-            if not st.get("halted_by_loss"):
-                st["halted_by_loss"] = True
-                st["date"] = self._today_str()
-                self.save_data("martingale", st)
-                logger.info(f"{self.LOG_TAG}已打止损停注标记，次日将重置倍投")
-            self._notify_pl_stop(profit, self._stop_loss)
-            return f"已达本轮止损 {self._stop_loss}（本轮 {profit:+d}）"
-        return None
+            self._reset_martingale_to_initial(profit, "下注前")
+            return True
+        return False
 
     def _notify_pl_stop(self, current: int, limit: int):
-        """因本轮亏损触及止损停止时通知；同一自然日只发一次。"""
-        today = self._today_str()
-        state = dict(self.get_data("limit_stop_notified") or {})
-        if state.get("date") != today:
-            state = {"date": today}
-        if state.get("pl_loss"):
-            return
-        state["pl_loss"] = True
-        self.save_data("limit_stop_notified", state)
-
-        reason = "本轮亏损已达止损线"
-        detail = f"🛡️ 止损线：-{limit}\n💰 本轮盈亏：{current:+d}"
-        title = "【🛡️ 空论坛止损停注】"
+        """本轮亏损触及止损线并重置为初始设定时通知；每次触发均发送。"""
+        reason = "本轮亏损已达止损线，按初始设定重新开始"
+        detail = (
+            f"🛡️ 止损线：-{limit}\n"
+            f"💰 本轮盈亏：{current:+d}\n"
+            f"🔄 重置后：{self._bet_amount} 魔力 · {self._martingale_start_side or '大'}"
+        )
+        title = "【🛡️ 空论坛止损重置】"
 
         self._send_notification(
             title=title,
@@ -1768,16 +1878,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"📢 执行结果\n"
                 f"━━━━━━━━━━\n"
                 f"🕐 时间：{self._now_str()}\n"
-                f"⏸️ 状态：已停止自动下注\n"
+                f"🔄 状态：已重置为初始金额，继续自动下注\n"
                 f"💬 原因：{reason}\n"
                 f"{detail}\n"
                 f"💫 魔力值：{self._bonus_text()}\n"
                 f"━━━━━━━━━━\n"
-                f"ℹ️ 次日重置后自动恢复下注\n"
+                f"ℹ️ 将从初始金额与起始方向开启新一轮\n"
                 f"━━━━━━━━━━"
             ),
         )
-        logger.info(f"{self.LOG_TAG}已通知本轮止损 current={current} limit={limit}")
+        logger.info(f"{self.LOG_TAG}已通知本轮止损重置 current={current} limit={limit}")
 
     # ------------------------------------------------------------------ #
     # 主流程
@@ -1863,6 +1973,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if self._humanize and self._in_idle_hours():
             return f"不活跃时段({self._idle_hours})，跳过下注"
 
+        # 手动中止：当日不再下注（次日跨日由 _ensure_martingale_day 重置后自动恢复）
+        mg_now = dict(self.get_data("martingale") or {})
+        if mg_now.get("halted_by_manual") and mg_now.get("date") == self._today_str():
+            return "已手动中止今日投注，次日非休息时段按初始金额恢复"
+
         # 先同步未结算记录与观影券
         self._sync_pending_results()
         self._refresh_today_tickets()
@@ -1897,9 +2012,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
             return f"已达每日观影券上限 {self._max_daily_tickets}（今日 {tickets_today}）"
 
-        pl_stop = self._check_pl_stop()
-        if pl_stop:
-            return pl_stop
+        # 兜底：若存在历史遗留止损停注状态，按初始设定重置后继续投注
+        self._check_pl_stop()
 
         turnover_stop = self._turnover_guard()
         if turnover_stop:
@@ -2048,7 +2162,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     acted.append(f"达每日上限，停止后续多注@#{topic['topic_id']}")
                     break
                 if self._check_pl_stop():
-                    acted.append(f"达本轮止损，停止后续多注@#{topic['topic_id']}")
+                    acted.append(f"达本轮止损，已重置为初始金额@#{topic['topic_id']}")
                     break
                 if idx > 0 and self._reply_interval > 0:
                     wait_s = self._jittered_reply_interval()
@@ -3225,12 +3339,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "round_pl": 0,
                 "halted_by_loss": False,
                 "cooldown_until": 0,
+                "halted_by_manual": bool(state.get("halted_by_manual")),
             }
             logger.info(
                 f"{self.LOG_TAG}倍投开出：{side}→{new_side}，金额回默认 {self._bet_amount} "
                 f"本轮盈亏={round_pl:+d}→清零开新一轮"
             )
         else:
+            if self._stop_loss is not None and round_pl <= -abs(self._stop_loss):
+                self._reset_martingale_to_initial(round_pl, "结算后")
+                return
             try:
                 prev_streak = int(state.get("loss_streak") or 0)
             except (TypeError, ValueError):
@@ -3291,6 +3409,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 "round_pl": round_pl,
                 "halted_by_loss": bool(state.get("halted_by_loss")),
                 "cooldown_until": cooldown_until,
+                "halted_by_manual": bool(state.get("halted_by_manual")),
             }
         self.save_data("martingale", new_state)
 
@@ -3791,7 +3910,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     known_ids.add(tid)
 
         tickets_by_day = dict(self.get_data("tickets_by_day") or {})
-        tickets_by_day[today] = count
+        # 修复：计数必须单调不减。站点抓取失败时补录会漏算，若直接用本次
+        # 重算值覆盖，会把已达上限的计数从 3 冲回 2，导致上限判断失效继续下注。
+        # 改为与已存值取较大者，确保当日一旦达标不再回退；跨日因 key 不同自然重置。
+        try:
+            prev_today = int(tickets_by_day.get(today, 0) or 0)
+        except (TypeError, ValueError):
+            prev_today = 0
+        tickets_by_day[today] = max(prev_today, int(count))
         cutoff = (
             datetime.now(tz=pytz.timezone(settings.TZ)) - timedelta(days=60)
         ).strftime("%Y-%m-%d")
