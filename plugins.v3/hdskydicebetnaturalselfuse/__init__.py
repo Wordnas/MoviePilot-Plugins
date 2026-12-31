@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.7"
+    plugin_version = "3.0.8"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1058,6 +1058,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             else "—"
         )
         next_run = self._next_cron_time()
+        bonus_ser = self._bonus_series_points()
+        h24 = self._last24h_stats(history)
 
         def pl_color(v: float) -> str:
             if v > 0:
@@ -1225,6 +1227,15 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         f"同步于 {bonus_time}",
                         "deep-purple",
                         "mdi-star-four-points",
+                        spark=self._sparkline_svg([p[1] for p in bonus_ser]),
+                    ),
+                    self._metric_card(
+                        "24 小时盈亏",
+                        f"{h24.get('net', 0):+d}",
+                        f"赢 {h24.get('win', 0):+,d} · 输 {h24.get('loss', 0):+,d} · "
+                        f"{h24.get('settled', 0)} 局",
+                        pl_color(h24.get("net", 0)),
+                        "mdi-chart-areaspline",
                     ),
                     self._metric_card(
                         "今日盈亏",
@@ -1283,6 +1294,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     ),
                 ],
             },
+            self._build_bonus_chart_card(bonus_ser),
             self._build_draw_history_card(draw_history),
             {
                 "component": "VRow",
@@ -1565,48 +1577,311 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
     @staticmethod
     def _metric_card(
-        title: str, value: str, subtitle: str, color: str, icon: str
+        title: str,
+        value: str,
+        subtitle: str,
+        color: str,
+        icon: str,
+        spark: str = "",
     ) -> dict:
+        card_children = [
+            {
+                "component": "VCardText",
+                "content": [
+                    {
+                        "component": "div",
+                        "props": {"class": "d-flex align-center mb-1"},
+                        "content": [
+                            {
+                                "component": "VIcon",
+                                "props": {"size": "small", "class": "mr-1"},
+                                "text": icon,
+                            },
+                            {
+                                "component": "span",
+                                "props": {"class": "text-caption"},
+                                "text": title,
+                            },
+                        ],
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "text-h5 font-weight-bold"},
+                        "text": value,
+                    },
+                    {
+                        "component": "div",
+                        "props": {"class": "text-caption text-medium-emphasis"},
+                        "text": subtitle,
+                    },
+                ],
+            }
+        ]
+        if spark:
+            card_children.append(
+                {
+                    "component": "div",
+                    "props": {
+                        "style": "position: absolute; right: 12px; top: 12px; "
+                        "opacity: .95; pointer-events: none;"
+                    },
+                    "html": spark,
+                }
+            )
         return {
             "component": "VCol",
             "props": {"cols": 12, "sm": 6, "md": 4, "lg": 2},
             "content": [
                 {
                     "component": "VCard",
-                    "props": {"variant": "tonal", "color": color, "class": "mb-2"},
-                    "content": [
-                        {
-                            "component": "VCardText",
-                            "content": [
-                                {
-                                    "component": "div",
-                                    "props": {"class": "d-flex align-center mb-1"},
-                                    "content": [
-                                        {
-                                            "component": "VIcon",
-                                            "props": {"size": "small", "class": "mr-1"},
-                                            "text": icon,
-                                        },
-                                        {
-                                            "component": "span",
-                                            "props": {"class": "text-caption"},
-                                            "text": title,
-                                        },
-                                    ],
-                                },
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-h5 font-weight-bold"},
-                                    "text": value,
-                                },
-                                {
-                                    "component": "div",
-                                    "props": {"class": "text-caption text-medium-emphasis"},
-                                    "text": subtitle,
-                                },
-                            ],
-                        }
-                    ],
+                    "props": {
+                        "variant": "tonal",
+                        "color": color,
+                        "class": "mb-2",
+                        "style": "position: relative;",
+                    },
+                    "content": card_children,
+                }
+            ],
+        }
+
+    @staticmethod
+    def _fmt_magic(v: float, digits: int = 1) -> str:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return "—"
+        if abs(f - round(f)) < 0.05:
+            return f"{int(round(f)):,}"
+        return f"{f:,.{digits}f}"
+
+    @staticmethod
+    def _last24h_stats(history: List[dict]) -> Dict[str, int]:
+        """近 24 小时已结算局的盈亏汇总（win/loss/net/settled）。"""
+        cutoff = time.time() - 86400
+        win = loss = settled = 0
+        for h in history or []:
+            if not isinstance(h, dict) or h.get("profit") is None:
+                continue
+            t = str(h.get("time") or "")
+            if len(t) < 19:
+                continue
+            try:
+                ts = time.mktime(time.strptime(t[:19], "%Y-%m-%d %H:%M:%S"))
+            except (ValueError, OverflowError):
+                continue
+            if ts < cutoff:
+                continue
+            try:
+                p = int(h.get("profit") or 0)
+            except (TypeError, ValueError):
+                p = 0
+            settled += 1
+            if p > 0:
+                win += p
+            elif p < 0:
+                loss += p
+        return {"win": win, "loss": loss, "net": win + loss, "settled": settled}
+
+    @staticmethod
+    def _sparkline_svg(values: List[float], w: int = 76, h: int = 30) -> str:
+        """卡片右上角迷你趋势线（对齐原版看板 spark）。"""
+        vals = []
+        for v in values or []:
+            try:
+                vals.append(float(v))
+            except (TypeError, ValueError):
+                continue
+        if len(vals) < 2:
+            return ""
+        vals = vals[-48:]
+        mn, mx = min(vals), max(vals)
+        pad = 4
+        span = (mx - mn) or 1.0
+        pts = []
+        for i, v in enumerate(vals):
+            x = pad + i * (w - 2 * pad) / max(1, len(vals) - 1)
+            y = h - pad - ((v - mn) / span) * (h - 2 * pad)
+            pts.append((x, y))
+        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+        lx, ly = pts[-1]
+        return (
+            f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
+            f'xmlns="http://www.w3.org/2000/svg" style="display:block">'
+            f'<polyline points="{poly}" fill="none" stroke="#f6c453" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3.2" fill="#ffe08a"/></svg>'
+        )
+
+    def _bonus_chart_svg(self, points: List[tuple]) -> str:
+        """魔力走势面积图（对齐原版看板 renderChart 的样式与交互信息）。"""
+        n = len(points)
+        if n < 2:
+            return ""
+        W, H, L, R, T, B = 760, 220, 66, 22, 20, 30
+        vals = [p[1] for p in points]
+        mn, mx = min(vals), max(vals)
+        span = (mx - mn) or max(100.0, mx * 0.01)
+        lo = math.floor((mn - span * 0.45) / 50) * 50
+        hi = math.ceil((mx + span * 0.25) / 50) * 50
+        if hi - lo < 100:
+            hi = lo + 100
+
+        def X(i):
+            return L + i * (W - L - R) / max(1, n - 1)
+
+        def Y(v):
+            return T + (hi - v) / (hi - lo) * (H - T - B)
+
+        parts = []
+        for g in range(4):
+            gv = lo + (hi - lo) * g / 3
+            gy = Y(gv)
+            parts.append(
+                f'<line x1="{L}" y1="{gy:.1f}" x2="{W - R}" y2="{gy:.1f}" '
+                f'stroke="rgba(148,163,184,.14)" stroke-width="1"/>'
+                f'<text x="{L - 8}" y="{gy + 3.5:.1f}" text-anchor="end" '
+                f'font-size="10.5" fill="#5e6b8c">{self._fmt_magic(round(gv))}</text>'
+            )
+        pts = [(X(i), Y(v)) for i, (ts, v) in enumerate(points)]
+        line = " ".join(
+            ("M" if i == 0 else "L") + f"{x:.1f} {y:.1f}"
+            for i, (x, y) in enumerate(pts)
+        )
+        area = (
+            line
+            + f" L{pts[-1][0]:.1f} {H - B}"
+            + f" L{pts[0][0]:.1f} {H - B} Z"
+        )
+        base_y = Y(points[0][1])
+        parts.append(
+            '<defs><linearGradient id="hdskyMagArea" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="#f6c453" stop-opacity=".30"/>'
+            '<stop offset="1" stop-color="#f6c453" stop-opacity="0"/>'
+            "</linearGradient></defs>"
+        )
+        parts.append(
+            f'<line x1="{L}" y1="{base_y:.1f}" x2="{W - R}" y2="{base_y:.1f}" '
+            f'stroke="rgba(246,196,83,.4)" stroke-dasharray="4 5" stroke-width="1"/>'
+            f'<text x="{W - R}" y="{base_y - 5:.1f}" text-anchor="end" '
+            f'font-size="10" fill="#8a7647">起点 {self._fmt_magic(points[0][1])}</text>'
+        )
+        parts.append(f'<path d="{area}" fill="url(#hdskyMagArea)"/>')
+        parts.append(
+            f'<path d="{line}" fill="none" stroke="#f6c453" stroke-width="2.4" '
+            f'stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+        if n <= 90:
+            for i, (x, y) in enumerate(pts):
+                last = i == n - 1
+                r = 5 if last else 3
+                fill = "#ffe08a" if last else "#f6c453"
+                parts.append(
+                    f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{fill}" '
+                    f'stroke="#0e1528" stroke-width="2"/>'
+                )
+                if last:
+                    parts.append(
+                        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="10" fill="none" '
+                        f'stroke="rgba(246,196,83,.35)" stroke-width="1.5"/>'
+                    )
+        else:
+            lx, ly = pts[-1]
+            parts.append(
+                f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="5" fill="#ffe08a" '
+                f'stroke="#0e1528" stroke-width="2"/>'
+                f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="10" fill="none" '
+                f'stroke="rgba(246,196,83,.35)" stroke-width="1.5"/>'
+            )
+        step = max(1, math.ceil(n / 6))
+        idxs = list(range(0, n, step))
+        if idxs[-1] != n - 1:
+            idxs.append(n - 1)
+        for i in idxs:
+            label = time.strftime("%H:%M", time.localtime(points[i][0]))
+            parts.append(
+                f'<text x="{X(i):.1f}" y="{H - 8}" text-anchor="middle" '
+                f'font-size="10.5" fill="#5e6b8c">{label}</text>'
+            )
+        lx, ly = pts[-1]
+        bw = 78
+        bx = min(W - R - bw, max(L, lx - bw / 2))
+        by = max(2, ly - 34)
+        last_txt = self._fmt_magic(points[-1][1])
+        parts.append(
+            f'<g><rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="21" rx="6" '
+            f'fill="#f6c453"/>'
+            f'<text x="{bx + bw / 2:.1f}" y="{by + 14.5:.1f}" text-anchor="middle" '
+            f'font-size="11.5" font-weight="700" fill="#1d1505">{last_txt}</text></g>'
+        )
+        return (
+            f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" '
+            f'style="display:block;width:100%;height:auto;margin-top:2px">'
+            + "".join(parts)
+            + "</svg>"
+        )
+
+    def _build_bonus_chart_card(self, points: List[tuple]) -> dict:
+        """详情页「魔力走势 · 心跳采样」卡片（深色风格对齐原版看板）。"""
+        svg = self._bonus_chart_svg(points)
+        if svg:
+            first_v = points[0][1]
+            last_v = points[-1][1]
+            diff = last_v - first_v
+            pct = (diff / first_v * 100) if first_v else 0.0
+            up = diff >= 0
+            delta_color = "#4caf50" if up else "#ef5350"
+            delta_bg = "rgba(76,175,80,.16)" if up else "rgba(239,83,80,.16)"
+            delta_txt = f"{diff:+,.1f}" if abs(diff) < 1000 else f"{diff:+,.0f}"
+            meta = (
+                f'<span>起点 <b style="color:#e8edf7">{self._fmt_magic(first_v)}</b></span>'
+                '<span style="color:#5e6b8c">→</span>'
+                f'<span>当前 <b style="color:#ffe08a">{self._fmt_magic(last_v)}</b></span>'
+                f'<span style="background:{delta_bg};color:{delta_color};padding:2px 8px;'
+                f'border-radius:99px;font-weight:600">{delta_txt} ({pct:+.1f}%)</span>'
+            )
+            body = svg
+            legend = (
+                '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;'
+                'font-size:11px;color:#8f9bb8">'
+                '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
+                'background:#f6c453;margin-right:5px"></i>魔力（结算后跳变）</span>'
+                '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
+                'background:rgba(246,196,83,.4);margin-right:5px"></i>采样起点基线</span>'
+                '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
+                'background:rgba(148,163,184,.4);margin-right:5px"></i>每轮定时采样</span>'
+                "</div>"
+            )
+        else:
+            meta = ""
+            body = (
+                '<div style="height:150px;display:flex;align-items:center;justify-content:center;'
+                'color:#5e6b8c;font-size:13px">数据积累中：每次任务同步魔力值后记录一次心跳采样，'
+                "积累 2 个点后显示走势…</div>"
+            )
+            legend = ""
+        html = (
+            '<div style="background:linear-gradient(180deg,#18223e,#0e162a);'
+            'border:1px solid rgba(246,196,83,.18);border-radius:14px;'
+            'padding:14px 16px 10px;margin-bottom:8px">'
+            '<div style="display:flex;justify-content:space-between;align-items:center;'
+            'gap:12px;flex-wrap:wrap;margin-bottom:6px">'
+            '<div style="display:flex;align-items:center;gap:8px;color:#e8edf7;'
+            'font-weight:700;font-size:14px">'
+            '<span style="width:3px;height:14px;border-radius:2px;'
+            'background:linear-gradient(180deg,#f6c453,#e0a92e);display:inline-block"></span>'
+            "魔力走势 · 心跳采样</div>"
+            '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;'
+            f'font-size:12px;color:#8f9bb8">{meta}</div>'
+            "</div>" + body + legend + "</div>"
+        )
+        return {
+            "component": "VRow",
+            "content": [
+                {
+                    "component": "VCol",
+                    "props": {"cols": 12},
+                    "content": [{"component": "div", "html": html}],
                 }
             ],
         }
@@ -2519,7 +2794,71 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return
         self.save_data("bonus", bonus)
         self.save_data("bonus_time", self._now_str())
+        self._record_bonus_sample(bonus)
         logger.debug(f"{self.LOG_TAG}已同步魔力值={self._bonus_text()}")
+
+    def _record_bonus_sample(self, bonus: float):
+        """记录魔力值心跳采样，供详情页走势图使用（最多保留 7 天）。"""
+        try:
+            value = float(bonus)
+        except (TypeError, ValueError):
+            return
+        try:
+            now_ts = int(time.time())
+            raw = self.get_data("bonus_series") or []
+            points = []
+            if isinstance(raw, list):
+                for p in raw:
+                    if isinstance(p, (list, tuple)) and len(p) >= 2:
+                        try:
+                            points.append([int(p[0]), round(float(p[1]), 1)])
+                        except (TypeError, ValueError):
+                            continue
+            points.sort(key=lambda x: x[0])
+            changed = False
+            if points and now_ts - points[-1][0] < 90:
+                # 90 秒内：值变化才更新最后一点，值不变不写库，避免同一轮多次刷新刷屏
+                if abs(points[-1][1] - value) >= 0.05:
+                    points[-1] = [now_ts, round(value, 1)]
+                    changed = True
+            else:
+                points.append([now_ts, round(value, 1)])
+                changed = True
+            cutoff = now_ts - 7 * 86400
+            trimmed = [p for p in points if p[0] >= cutoff][-3000:]
+            if len(trimmed) != len(points):
+                points = trimmed
+                changed = True
+            if changed:
+                self.save_data("bonus_series", points)
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"{self.LOG_TAG}魔力采样失败（已忽略）: {e}")
+
+    def _bonus_series_points(self, hours: int = 24) -> List[tuple]:
+        """读取近 N 小时的心跳采样（升序 [(ts, value)]，最多 120 点）。"""
+        raw = self.get_data("bonus_series") or []
+        if not isinstance(raw, list):
+            return []
+        cutoff = int(time.time()) - max(1, int(hours)) * 3600
+        pts = []
+        for p in raw:
+            if not isinstance(p, (list, tuple)) or len(p) < 2:
+                continue
+            try:
+                ts = int(p[0])
+                val = float(p[1])
+            except (TypeError, ValueError):
+                continue
+            if ts >= cutoff:
+                pts.append((ts, val))
+        pts.sort(key=lambda x: x[0])
+        if len(pts) > 120:
+            step = math.ceil(len(pts) / 120)
+            sampled = pts[::step]
+            if sampled[-1][0] != pts[-1][0]:
+                sampled.append(pts[-1])
+            pts = sampled
+        return pts
 
     @classmethod
     def _parse_bonus_from_html(cls, html: str) -> Optional[float]:
