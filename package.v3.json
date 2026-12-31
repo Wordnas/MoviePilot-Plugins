@@ -18,15 +18,16 @@
   },
   "HdskyDiceBetNaturalSelfUse": {
     "name": "空论坛掷骰子·自用版",
-    "description": "倍投下注（纯本地规则决策，不接 AI）：方向=近 N 期大小多数/反趋势/固定，平票可跳过；资金保护线、倍投封顶+冷却；开奖时间窗、休息时段暂停下注；支持手动中止当日投注；评分短讯每日清空。",
+    "description": "倍投下注（固定起始侧）：未中翻倍、开出换边、金额回默认；本轮亏损止损停注、次日重置；开奖时间窗、休息时段暂停下注；支持手动中止当日投注；评分短讯每日清空。",
     "labels": "HDSky,论坛,下注,倍投",
-    "version": "3.0.15",
+    "version": "3.0.16",
     "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/random.png",
     "author": "Kuanghom,Wordnas",
     "level": 2,
     "system_version": ">=3.0.0",
     "plugin_readme": "https://github.com/Wordnas/MoviePilot-Plugins/blob/main/plugins.v3/hdskydicebetnaturalselfuse/README.md",
     "history": {
+      "3.0.16": "本次更新：\n- 解决了一些已知问题。",
       "3.0.15": "本次更新：\n- 解决了一些已知问题。",
       "3.0.14": "本次更新：\n- 解决了一些已知问题。",
       "3.0.12": "本次更新：\n- 解决了一些已知问题。",
