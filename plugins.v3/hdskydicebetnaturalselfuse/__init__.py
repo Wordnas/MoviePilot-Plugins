@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.2"
+    plugin_version = "3.0.3"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -84,7 +84,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _flat_below: Optional[int] = None
     _max_level: Optional[int] = None
     _cooldown_minutes: Optional[int] = None
-    # 3.0.1：已移除比例化上限 / 日流水闸门 / 相对峰值回撤保护，仅保留静态档位封顶
+    _last_get_reason = ""  # 最近一次 GET 结果：""/cookie_invalid/network/http_<code>
     _last_plan_skip = ""
     _auto_delete_rating_pm = True
     _history_days = 90
@@ -387,7 +387,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                     "type": "info",
                                     "variant": "tonal",
                                     "density": "compact",
-                                    "text": "🔔 通知范围：下注成功/失败、开奖盈亏、达每日次数或观影券上限停止时推送。",
+                                    "text": "🔔 通知范围：下注成功/失败、开奖盈亏、达每日次数或观影券上限、本轮止损重置、手动中止今日投注、魔力不足时推送。",
                                 },
                             }
                         ],
@@ -587,7 +587,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "type": "warning",
                                                                                                 "variant": "tonal",
                                                                                                 "density": "compact",
-                                                                                                "text": "🛡️ 限额与风控：按自然天统计，留空则不限制。"
+                                                                                                "text": "🛡️ 限额与风控：每日下注次数/观影券按自然天统计，本轮止损按本轮累计盈亏；留空则不限制。"
                                                                                 }
                                                                 }
                                                 ]
@@ -894,7 +894,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "pre_bet_delay_max",
                                                                                                 "label": "进帖后最多等待(秒)",
                                                                                                 "type": "number",
-                                                                                                "hint": "推荐 30；真人阅读节奏，偏大会占用下注窗口（当前默认 45）",
+                                                                                                "hint": "推荐 30；真人阅读节奏，偏大会占用下注窗口（默认 30）",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -1140,7 +1140,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         mg = self._ensure_martingale_day(persist=False)
         mg_text = (
             f"倍投状态：{mg.get('side') or self._martingale_start_side} "
-            f"{mg.get('amount') or self._bet_amount}"
+            f"{self._planned_martingale_amount(mg)}"
             f"｜本轮 {int(mg.get('round_pl') or 0):+d}"
             if (self._bet_mode or "").lower() == "martingale" or mg
             else ""
@@ -1828,6 +1828,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "round_pl": 0,
             "halted_by_loss": False,
             "halted_by_manual": bool(st.get("halted_by_manual")),
+            "cooldown_until": 0,
         }
         self.save_data("martingale", new_state)
         logger.info(
@@ -1949,6 +1950,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if not ok:
             return msg
         if not self._ensure_username():
+            reason = getattr(self, "_last_get_reason", "") or ""
+            if reason == "cookie_invalid":
+                return "站点 Cookie 无效，请到站点管理更新天空 Cookie"
+            if reason.startswith("http_"):
+                return f"站点页面获取失败（HTTP {reason[5:]}），本轮跳过"
+            if reason == "network":
+                return "站点页面获取失败（网络无响应或超时），本轮跳过"
             return "站点 Cookie 无效或无法识别用户名"
         logger.info(f"{self.LOG_TAG}当前用户={self._username}")
 
@@ -2336,6 +2344,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         url = path if path.startswith("http") else urljoin(self.BASE_URL + "/", path.lstrip("/"))
         headers = self._request_headers(referer=referer)
         logger.debug(f"{self.LOG_TAG}GET => {url}")
+        self._last_get_reason = ""
         last_status: Any = None
         for attempt in range(3):
             res = RequestUtils(
@@ -2348,6 +2357,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 text = res.text or ""
                 logger.debug(f"{self.LOG_TAG}GET <= {url} status=200 bytes={len(text)}")
                 if "该页面必须在登录后才能访问" in text or "<title>HDSky :: 登录" in text:
+                    self._last_get_reason = "cookie_invalid"
                     logger.error(f"{self.LOG_TAG}站点 Cookie 已失效，请到站点管理更新天空 Cookie")
                     return None
                 self._last_referer = url
@@ -2362,8 +2372,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             if attempt < 2:
                 time.sleep(0.6 * (attempt + 1))
         if last_status is not None and 400 <= last_status < 500 and last_status not in (408, 425, 429):
+            self._last_get_reason = f"http_{last_status}"
             logger.warning(f"{self.LOG_TAG}GET 失败 {url}: {last_status}（4xx 不重试）")
         else:
+            self._last_get_reason = (
+                f"http_{last_status}" if last_status is not None else "network"
+            )
             logger.warning(f"{self.LOG_TAG}GET 失败 {url}: {last_status}（已重试 2 次）")
         return None
 
@@ -2512,15 +2526,25 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return f"{int(bonus):,}"
         return f"{bonus:,.3f}".rstrip("0").rstrip(".")
 
+    def _planned_martingale_amount(self, state: Optional[dict] = None) -> int:
+        """当前应下注额：新开一轮（loss_streak<=0）取基础注额，链中沿用状态当前档。"""
+        if state is None:
+            state = self._ensure_martingale_day(persist=False)
+        state = state or {}
+        try:
+            streak = int(state.get("loss_streak") or 0)
+        except (TypeError, ValueError):
+            streak = 0
+        amount = state.get("amount")
+        if streak <= 0 or amount is None:
+            amount = self._bet_amount
+        return self._clamp_amount(amount)
+
     def _estimate_bet_need(self) -> int:
-        """估算本轮提前拦截用的单注魔力（倍投取当前档，其它取默认金额）。"""
+        """估算本轮提前拦截用的单注魔力（倍投取计划注额，其它取默认金额）。"""
         mode = (self._bet_mode or "").lower()
         if mode == "martingale":
-            mg = self._ensure_martingale_day()
-            try:
-                return int(mg.get("amount") or self._bet_amount)
-            except (TypeError, ValueError):
-                return int(self._bet_amount)
+            return self._planned_martingale_amount(self._ensure_martingale_day())
         return int(self._bet_amount)
 
     def _bonus_allows_bet(self, amount: int) -> Tuple[bool, str]:
@@ -3066,7 +3090,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                             "flat_below",
                             "资金保护线(魔力)",
                             "留空=关闭；魔力低于该值时停止翻倍，只按基础注额下注",
-                            "如 6000",
+                            "",
                         )
                     ),
                 ],
@@ -3095,7 +3119,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         ]
 
     # ------------------------------------------------------------------ #
-    # 档位封顶：静态 max_level（比例化上限 / 日流水闸门 / 回撤保护已移除）
+    # 档位封顶：静态 max_level
     # ------------------------------------------------------------------ #
     def _effective_max_level(self) -> Optional[int]:
         """有效封顶级数 = 静态 max_level；留空/0 表示不封顶。"""
@@ -3995,16 +4019,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 except (TypeError, ValueError):
                     continue
         return typed[0]
-
-    @staticmethod
-    def _to_optional_float(value: Any) -> Optional[float]:
-        if value is None or value == "":
-            return None
-        try:
-            n = float(value)
-            return n if n > 0 else None
-        except (TypeError, ValueError):
-            return None
 
     @staticmethod
     def _to_optional_int(value: Any) -> Optional[int]:
