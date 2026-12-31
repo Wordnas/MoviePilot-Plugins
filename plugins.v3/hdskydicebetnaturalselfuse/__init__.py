@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.5"
+    plugin_version = "3.0.6"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -204,20 +204,20 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._one_topic_per_run = bool(config.get("one_topic_per_run", True))
         self._username = (self.get_data("username") or "").strip()
 
-        # 未配置时，若站点管理里只有一个天空站，则自动选中
-        if not self._site_id:
-            hdsky_sites = self._list_hdsky_sites()
-            if len(hdsky_sites) == 1:
+        # 站点固定为天空（HDSky）：不再提供选择项，运行时自动匹配站点管理中的天空站
+        hdsky_sites = self._list_hdsky_sites()
+        valid_ids = {int(s.get("id")) for s in hdsky_sites if s.get("id") is not None}
+        if self._site_id not in valid_ids:
+            if hdsky_sites:
                 self._site_id = int(hdsky_sites[0].get("id"))
-                config["site_id"] = self._site_id
-                self.update_config(config)
-                logger.info(f"{self.LOG_TAG}自动选中站点: {hdsky_sites[0].get('name')}#{self._site_id}")
-
-        # 过滤已删除站点
-        if self._site_id:
-            valid_ids = {int(s.get("id")) for s in self._list_hdsky_sites() if s.get("id") is not None}
-            if valid_ids and self._site_id not in valid_ids:
-                logger.warning(f"{self.LOG_TAG}已选站点 {self._site_id} 不在可用天空站列表中，请重新选择")
+                logger.info(
+                    f"{self.LOG_TAG}自动匹配天空站点: {hdsky_sites[0].get('name')}#{self._site_id}"
+                )
+            else:
+                self._site_id = None
+                logger.warning(
+                    f"{self.LOG_TAG}未在站点管理中找到天空（hdsky.me），请先添加并配置 Cookie"
+                )
 
 
         self.stop_service()
@@ -311,28 +311,25 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # ------------------------------------------------------------------ #
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
         cron_field = "VTextField"  # V3 稳定前端：cron 文本输入
-        site_options = [
-            {"title": site.get("name"), "value": site.get("id")}
-            for site in self._list_hdsky_sites()
-        ]
         site_alert = None
-        if not site_options:
+        if not self._list_hdsky_sites():
             site_alert = {
                 "component": "VAlert",
                 "props": {
                     "type": "warning",
                     "variant": "tonal",
-                    "text": "未在站点管理中找到天空（hdsky.me）。请先添加并配置 Cookie 后再选择。",
+                    "text": "未在站点管理中找到天空（hdsky.me）。请先添加并配置 Cookie。",
                 },
             }
         form_content = [
-            # 顶部：四个开关同一行（各 md=3），通知与中止说明各自另起一行
+            # 顶部：四个开关同一行，按内容自适应列宽（不再各占固定等分留大空挡），长标签不折行
             {
                 "component": "VRow",
+                "props": {"class": "ga-6 align-center"},
                 "content": [
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 3},
+                        "props": {"cols": "auto"},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -346,7 +343,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 3},
+                        "props": {"cols": "auto"},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -360,7 +357,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 3},
+                        "props": {"cols": "auto"},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -374,7 +371,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 3},
+                        "props": {"cols": "auto"},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -422,29 +419,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                     "variant": "tonal",
                                     "density": "compact",
                                     "text": "⏸️ 勾选并保存后立即中止当日投注；次日非休息时段按初始金额自动恢复。该开关为一次性，触发后自动复位。",
-                                },
-                            }
-                        ],
-                    }
-                ],
-            },
-            # 站点选择
-            {
-                "component": "VRow",
-                "content": [
-                    {
-                        "component": "VCol",
-                        "props": {"cols": 12},
-                        "content": [
-                            {
-                                "component": "VSelect",
-                                "props": {
-                                    "chips": True,
-                                    "model": "site_id",
-                                    "label": "选择站点",
-                                    "items": site_options,
-                                    "hint": "从站点管理读取天空（HDSky）的 Cookie / UA / 代理",
-                                    "persistent-hint": True,
                                 },
                             }
                         ],
@@ -989,7 +963,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "notify": True,
             "onlyonce": False,
             "pause_until_next_day": False,
-            "site_id": self._site_id,
             "bet_amount": 500,
             "martingale_start_side": "大",
             "direction_mode": "trend",
@@ -2277,7 +2250,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _load_site_auth(self) -> Tuple[bool, str]:
         """从 SitesHelper indexer 加载天空站 Cookie / UA / 代理 / 地址。"""
         if not self._site_id:
-            return False, "未选择站点，请在配置中选择天空"
+            return False, "未匹配到天空站点，请在站点管理中添加天空（hdsky.me）并配置 Cookie"
         sites = self._list_hdsky_sites()
         site = next((s for s in sites if int(s.get("id")) == int(self._site_id)), None)
         if not site:
@@ -2288,7 +2261,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 logger.error(f"{self.LOG_TAG}读取站点失败: {e}")
                 return False, f"读取站点失败: {e}"
             if not db_site:
-                return False, "站点不存在，请重新选择"
+                return False, "站点不存在，请在站点管理中添加天空（hdsky.me）并配置 Cookie"
             site = {
                 "id": db_site.id,
                 "name": db_site.name,
