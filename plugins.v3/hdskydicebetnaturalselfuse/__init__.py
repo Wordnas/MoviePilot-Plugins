@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.0"
+    plugin_version = "3.0.1"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -84,11 +84,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _flat_below: Optional[int] = None
     _max_level: Optional[int] = None
     _cooldown_minutes: Optional[int] = None
-    # 2.9.1：比例化上限 / 日流水闸门 / 相对峰值回撤保护
-    _max_bet_pct: Optional[float] = None
-    _max_chain_pct: Optional[float] = None
-    _daily_turnover_limit: Optional[int] = None
-    _drawdown_pct: Optional[float] = None
+    # 3.0.1：已移除比例化上限 / 日流水闸门 / 相对峰值回撤保护，仅保留静态档位封顶
     _last_plan_skip = ""
     _auto_delete_rating_pm = True
     _history_days = 90
@@ -171,12 +167,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._flat_below = self._to_optional_int(config.get("flat_below"))
         self._max_level = self._to_optional_int(config.get("max_level"))
         self._cooldown_minutes = self._to_optional_int(config.get("cooldown_minutes"))
-        self._max_bet_pct = self._to_optional_float(config.get("max_bet_pct"))
-        self._max_chain_pct = self._to_optional_float(config.get("max_chain_pct"))
-        self._daily_turnover_limit = self._to_optional_int(
-            config.get("daily_turnover_limit")
-        )
-        self._drawdown_pct = self._to_optional_float(config.get("drawdown_pct"))
         self._auto_delete_rating_pm = bool(config.get("auto_delete_rating_pm", True))
         self._history_days = max(7, int(self._cfg(config, "history_days", 90)))
         self._humanize = bool(config.get("humanize", True))
@@ -1014,10 +1004,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "flat_below": "",
             "max_level": 3,
             "cooldown_minutes": 11,
-            "max_bet_pct": 0.4,
-            "max_chain_pct": 2,
-            "daily_turnover_limit": 20000,
-            "drawdown_pct": 10,
             "auto_delete_rating_pm": True,
             "reply_interval": 30,
             "cron": "*/3 * * * *",  # 推荐 */3（频次与拟人的平衡）
@@ -1752,10 +1738,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             reason = "每日下注次数已达上限"
             detail = f"🧾 今日下注：{current} / {limit} 次"
             title = "【⏸️ 空论坛停止下注】"
-        elif kind == "turnover":
-            reason = "每日流水已达上限"
-            detail = f"📈 今日流水：{current:,} / {limit:,}"
-            title = "【⏸️ 空论坛停止下注】"
         else:
             reason = "每日观影券次数已达上限"
             detail = f"🎫 今日观影券：{current} / {limit}"
@@ -2015,11 +1997,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         # 兜底：若存在历史遗留止损停注状态，按初始设定重置后继续投注
         self._check_pl_stop()
 
-        turnover_stop = self._turnover_guard()
-        if turnover_stop:
-            logger.info(f"{self.LOG_TAG}{turnover_stop}")
-            return turnover_stop
-
         topics = self._list_forum_topics(pages=2)
         self._refresh_draw_history(topics)
         open_topics = [t for t in topics if t.get("open")]
@@ -2171,16 +2148,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         f"后继续 {bet_type} {amount}"
                     )
                     time.sleep(wait_s)
-                if self._daily_turnover_limit:
-                    used_now = self._turnover_today()
-                    if used_now + int(amount) > int(self._daily_turnover_limit):
-                        self._notify_daily_limit_stop(
-                            "turnover", used_now, int(self._daily_turnover_limit)
-                        )
-                        acted.append(
-                            f"达日流水上限，停止 {bet_type} {amount}@#{topic['topic_id']}"
-                        )
-                        break
                 ok_bonus, low_msg = self._bonus_allows_bet(int(amount))
                 if not ok_bonus:
                     self._notify_bonus_insufficient(
@@ -3123,121 +3090,18 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                             "如 11",
                         )
                     ),
-                    col(
-                        num(
-                            "max_bet_pct",
-                            "单注占魔力上限(%)",
-                            "留空=关闭；单注金额≤魔力×该比例（随资金自动缩放），如 0.4",
-                            "如 0.4",
-                        )
-                    ),
-                    col(
-                        num(
-                            "max_chain_pct",
-                            "单链暴露占魔力上限(%)",
-                            "留空=关闭；一条倍投链累计下注≤魔力×该比例，如 2",
-                            "如 2",
-                        )
-                    ),
-                ],
-            },
-            {
-                "component": "VRow",
-                "content": [
-                    col(
-                        num(
-                            "daily_turnover_limit",
-                            "日流水上限(魔力)",
-                            "留空=关闭；当日下注总额达到上限后停到次日。E[亏损]≈1.4%×流水，如 20000",
-                            "如 20000",
-                        )
-                    ),
-                    col(
-                        num(
-                            "drawdown_pct",
-                            "回撤保护(%)",
-                            "留空=关闭；魔力较高水位回撤≥该比例时停止翻倍、只按基础注额下注，如 10",
-                            "如 10",
-                        )
-                    ),
                 ],
             },
         ]
 
     # ------------------------------------------------------------------ #
-    # 2.9.1 风险边界：日流水闸门 / 相对回撤保护 / 比例化上限
+    # 档位封顶：静态 max_level（比例化上限 / 日流水闸门 / 回撤保护已移除）
     # ------------------------------------------------------------------ #
-    def _turnover_today(self, history: Optional[List[dict]] = None) -> int:
-        """当日流水：当日全部下注记录（含未结算）的注额合计。"""
-        today = self._today_str()
-        rows = history if history is not None else (self.get_data("history") or [])
-        total = 0
-        for h in rows:
-            if not isinstance(h, dict) or h.get("date") != today:
-                continue
-            try:
-                total += int(h.get("amount") or 0)
-            except (TypeError, ValueError):
-                continue
-        return total
-
-    def _turnover_guard(self, history: Optional[List[dict]] = None) -> Optional[str]:
-        """日流水闸门：E[亏损]=1.4%×流水，用确定性的流水预算封顶当日期望敞口。"""
-        limit = self._daily_turnover_limit
-        if not limit:
-            return None
-        used = self._turnover_today(history)
-        if used < int(limit):
-            return None
-        self._notify_daily_limit_stop("turnover", used, int(limit))
-        return f"已达每日流水上限 {int(limit):,}（今日流水 {used:,}），次日自动恢复"
-
-    def _equity_peak(self, bonus: Optional[float]) -> Optional[float]:
-        """维护高水位魔力（历史峰值），用于相对回撤保护。"""
-        if bonus is None:
-            return None
-        state = self.get_data("equity") or {}
-        try:
-            peak = float(state.get("peak") or 0)
-        except (TypeError, ValueError):
-            peak = 0.0
-        if peak <= 0:
-            # 首次运行以当前魔力为基准，避免用历史无关数值直接触发
-            self.save_data("equity", {"peak": float(bonus), "at": self._now_str()})
-            return float(bonus)
-        if bonus > peak:
-            self.save_data("equity", {"peak": float(bonus), "at": self._now_str()})
-            return float(bonus)
-        return peak
-
-    def _drawdown_triggered(self, bonus: Optional[float]) -> Optional[float]:
-        """魔力较高水位回撤 ≥ drawdown_pct% 时返回回撤百分比，否则 None。"""
-        pct = self._drawdown_pct
-        if not pct or bonus is None:
-            return None
-        peak = self._equity_peak(bonus)
-        if not peak or peak <= 0:
-            return None
-        dd = (peak - float(bonus)) / peak * 100.0
-        return dd if dd >= float(pct) else None
-
     def _effective_max_level(self) -> Optional[int]:
-        """有效封顶级数 = min(静态 max_level, 单注比例上限, 单链暴露比例上限)。"""
-        caps: List[int] = []
+        """有效封顶级数 = 静态 max_level；留空/0 表示不封顶。"""
         if self._max_level:
-            caps.append(max(1, int(self._max_level)))
-        base = max(1, int(self._bet_amount or 1))
-        bonus = self._current_bonus()
-        if bonus and bonus > 0:
-            if self._max_bet_pct:
-                max_single = max(float(base), float(bonus) * float(self._max_bet_pct) / 100.0)
-                caps.append(int(math.floor(math.log2(max_single / base))) + 1)
-            if self._max_chain_pct:
-                max_chain = max(float(base), float(bonus) * float(self._max_chain_pct) / 100.0)
-                caps.append(int(math.floor(math.log2(max_chain / base + 1.0))))
-        if not caps:
-            return None
-        return max(1, min(caps))
+            return max(1, int(self._max_level))
+        return None
 
     def _martingale_resolve_plans(self) -> List[Tuple[str, int]]:
         self._last_plan_skip = ""
@@ -3274,7 +3138,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if amount is None:
             amount = self._bet_amount
         amount = self._clamp_amount(amount)
-        # 比例化上限兜底：资金下降导致当前档位超出有效封顶时，回基础注额重开
+        # 静态封顶兜底：当前档位超出 max_level 时，回基础注额重开
         eff_cap = self._effective_max_level()
         if eff_cap is not None:
             lvl_now = int(state.get("loss_streak") or 0) + 1
@@ -3305,12 +3169,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if (item.get("mode") or "").lower() != "martingale":
             return
         state = self._ensure_martingale_day()
-        try:
-            bonus_now = self._current_bonus()
-            if bonus_now is not None:
-                self._equity_peak(bonus_now)
-        except Exception:
-            pass
         side = item.get("bet_type") or state.get("side") or self._martingale_start_side or "大"
         if side not in self.BET_SIDES:
             side = "大"
@@ -3355,30 +3213,22 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 prev_streak = 0
             prev_level = prev_streak + 1
             bonus = self._current_bonus()
-            dd_pct = self._drawdown_triggered(bonus)
             flat = (
                 self._flat_below is not None
                 and bonus is not None
                 and bonus < float(self._flat_below)
-            ) or dd_pct is not None
+            )
             eff_cap = self._effective_max_level()
             at_cap = eff_cap is not None and prev_level >= int(eff_cap)
             cooldown_until = 0.0
             if flat:
-                # 保护线以下 / 相对峰值回撤超限：不再翻倍，回到基础注额平推（等同于重新开一轮）
+                # 魔力保护线以下：不再翻倍，回到基础注额平推（等同于重新开一轮）
                 new_amount = self._bet_amount
                 new_streak = 0
-                if dd_pct is not None:
-                    logger.info(
-                        f"{self.LOG_TAG}回撤保护生效：魔力 {self._format_bonus_value(bonus)} "
-                        f"较高水位回撤 {dd_pct:.1f}% ≥ {self._drawdown_pct}%，"
-                        f"停止翻倍，按基础注额 {self._bet_amount}"
-                    )
-                else:
-                    logger.info(
-                        f"{self.LOG_TAG}倍投保护线生效：魔力 {self._format_bonus_value(bonus)} "
-                        f"< {self._flat_below}，停止翻倍，按基础注额 {self._bet_amount}"
-                    )
+                logger.info(
+                    f"{self.LOG_TAG}倍投保护线生效：魔力 {self._format_bonus_value(bonus)} "
+                    f"< {self._flat_below}，停止翻倍，按基础注额 {self._bet_amount}"
+                )
             elif at_cap:
                 # 封顶档再输：回基础注额，并按配置进入冷却
                 new_amount = self._bet_amount
