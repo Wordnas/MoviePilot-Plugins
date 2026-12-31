@@ -22,13 +22,13 @@ from app.sdk.network import RequestUtils
 
 
 class HdskyDiceBetNaturalSelfUse(_PluginBase):
-    """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，移除拟人行为，按周期直接执行。"""
+    """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，移除拟人行为，按周期直接执行；支持休息时段暂停下注。"""
 
     plugin_name = "空论坛掷骰子·自用版"
-    plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗；支持手动中止当日投注；评分短讯每日清空"
+    plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.9"
+    plugin_version = "3.0.10"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -93,7 +93,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _bet_before_draw_min = 8
     _bet_before_draw_max = 10
     DRAW_CYCLE_MAX_MIN = 10          # 站点倒计时约 10 分，封顶不变
-    _idle_hours = "2-7"              # 仅用于评分短讯清理避开时段（不影响下注）
+    _idle_hours = "2-7"              # 休息时段：暂停下注，同时不清理评分短讯
     _one_topic_per_run = True
     _username = ""
     _scheduler: Optional[BackgroundScheduler] = None
@@ -769,10 +769,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 "component": "VTextField",
                                                                                 "props": {
                                                                                                 "model": "idle_hours",
-                                                                                                "label": "短讯清理避开时段",
+                                                                                                "label": "休息时段（暂停下注）",
                                                                                                 "type": "text",
                                                                                                 "placeholder": "2-7",
-                                                                                                "hint": "如 2-7 表示 02:00~07:00 不清理评分短讯（不影响下注）",
+                                                                                                "hint": "如 2-7 表示 02:00~07:00 暂停下注（结算照常），同段也不清理评分短讯；留空或 0 表示不休息",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -2048,6 +2048,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         mg_now = dict(self.get_data("martingale") or {})
         if mg_now.get("halted_by_manual") and mg_now.get("date") == self._today_str():
             return "已手动中止今日投注，次日非休息时段按初始金额恢复"
+
+        # 休息时段：暂停下注（结算与短讯清理仍继续，到点后自动恢复）
+        if self._in_rest_hours():
+            logger.info(f"{self.LOG_TAG}休息时段（{self._idle_hours}）暂停下注")
+            return f"休息时段（{self._idle_hours}）暂停下注"
 
         today = self._today_str()
         history = self.get_data("history") or []
@@ -3470,7 +3475,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return sh * 60 + sm, eh * 60 + em
 
     def _is_active_minute(self, minute: int) -> bool:
-        """某分钟(0-1439)是否处于允许清理的活跃时段（休息时段的补集）。"""
+        """某分钟(0-1439)是否处于活跃时段（休息时段的补集；无休息时段或起止相同时恒为 True）。"""
         rng = self._parse_idle_range()
         if rng is None:
             return True
@@ -3480,6 +3485,17 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if start < end:  # 不跨午夜，休息 [start,end)
             return not (start <= minute < end)
         return end <= minute < start  # 跨午夜，休息 [start,1440)∪[0,end)
+
+    def _in_rest_hours(self, now_min: Optional[int] = None) -> bool:
+        """当前是否处于休息时段（暂停下注，且不清理评分短讯）。now_min 供测试注入。"""
+        if now_min is None:
+            now = datetime.now(tz=pytz.timezone(settings.TZ))
+            now_min = now.hour * 60 + now.minute
+        try:
+            now_min = int(now_min) % 1440
+        except (TypeError, ValueError):
+            return False
+        return not self._is_active_minute(now_min)
 
     @staticmethod
     def _minute_to_hhmm(minute: int) -> str:
