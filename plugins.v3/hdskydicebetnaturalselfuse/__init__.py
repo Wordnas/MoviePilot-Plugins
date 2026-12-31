@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.11"
+    plugin_version = "3.0.12"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -839,12 +839,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         h24 = self._last24h_stats(history)
 
         def pl_color(v: float) -> str:
-            # 红涨绿跌（A 股习惯，与用户约定一致）：盈利红、亏损绿
+            # 红涨绿跌（A 股习惯）：盈利红、亏损绿；用内联十六进制色，
+            # 不依赖 Vuetify 主题色名（MP 主题不含 red/green，写 color="red"/text-red 不生效）
             if v > 0:
-                return "red"
+                return "#c62828"
             if v < 0:
-                return "green"
-            return "secondary"
+                return "#2e7d32"
+            return "#6b7280"
 
         mode_map = {
             "martingale": "倍投",
@@ -854,16 +855,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         for item in sorted(history, key=lambda x: x.get("time", ""), reverse=True)[:100]:
             profit = item.get("profit")
             if profit is None:
-                status_text, status_color = "待结算", "warning"
+                status_text, status_fg, status_bg = "待结算", "#b45309", "rgba(237,108,2,.14)"
                 profit_text = "—"
             elif int(profit) > 0:
-                status_text, status_color = "盈利", "red"
+                status_text, status_fg, status_bg = "盈利", "#c62828", "rgba(239,83,80,.14)"
                 profit_text = f"+{int(profit)}"
             elif int(profit) < 0:
-                status_text, status_color = "亏损", "green"
+                status_text, status_fg, status_bg = "亏损", "#2e7d32", "rgba(76,175,80,.14)"
                 profit_text = str(int(profit))
             else:
-                status_text, status_color = "持平", "secondary"
+                status_text, status_fg, status_bg = "持平", "#4b5563", "rgba(107,114,128,.14)"
                 profit_text = "0"
             rows.append(
                 {
@@ -876,9 +877,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 {
                                     "component": "VChip",
                                     "props": {
-                                        "color": status_color,
                                         "size": "small",
                                         "variant": "flat",
+                                        "style": (
+                                            f"background-color: {status_bg}; "
+                                            f"color: {status_fg}; font-weight: 600;"
+                                        ),
                                     },
                                     "text": status_text,
                                 }
@@ -912,9 +916,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 {
                                     "component": "span",
                                     "props": {
-                                        "class": f"text-{status_color}"
-                                        if profit is not None
-                                        else ""
+                                        "style": (
+                                            f"color: {status_fg}; font-weight: 700;"
+                                            if profit is not None
+                                            else ""
+                                        )
                                     },
                                     "text": profit_text,
                                 }
@@ -1362,6 +1368,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         icon: str,
         spark: str = "",
     ) -> dict:
+        is_hex = isinstance(color, str) and color.startswith("#")
+        hex_style = f"color: {color};" if is_hex else ""
         card_children = [
             {
                 "component": "VCardText",
@@ -1372,7 +1380,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         "content": [
                             {
                                 "component": "VIcon",
-                                "props": {"size": "small", "class": "mr-1"},
+                                "props": {
+                                    "size": "small",
+                                    "class": "mr-1",
+                                    **({"style": hex_style} if is_hex else {}),
+                                },
                                 "text": icon,
                             },
                             {
@@ -1384,7 +1396,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "div",
-                        "props": {"class": "text-h5 font-weight-bold"},
+                        "props": {
+                            "class": "text-h5 font-weight-bold",
+                            **({"style": hex_style} if is_hex else {}),
+                        },
                         "text": value,
                     },
                     {
@@ -1406,18 +1421,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "html": spark,
                 }
             )
+        card_props = {"variant": "tonal", "class": "mb-2", "style": "position: relative;"}
+        if not is_hex:
+            card_props["color"] = color
         return {
             "component": "VCol",
             "props": {"cols": 12, "sm": 6, "md": 4, "lg": 2},
             "content": [
                 {
                     "component": "VCard",
-                    "props": {
-                        "variant": "tonal",
-                        "color": color,
-                        "class": "mb-2",
-                        "style": "position: relative;",
-                    },
+                    "props": card_props,
                     "content": card_children,
                 }
             ],
@@ -1486,9 +1499,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return (
             f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
             f'xmlns="http://www.w3.org/2000/svg" style="display:block">'
-            f'<polyline points="{poly}" fill="none" stroke="#f6c453" stroke-width="2" '
-            f'stroke-linecap="round" stroke-linejoin="round" opacity=".9"/>'
-            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3.2" fill="#ffe08a"/></svg>'
+            f'<polyline points="{poly}" fill="none" stroke="#e0a92e" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="3.2" fill="#e0a92e" '
+            f'stroke="#ffffff" stroke-width="1.2"/></svg>'
         )
 
     def _bonus_chart_svg(self, points: List[tuple]) -> str:
@@ -1517,9 +1531,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             gy = Y(gv)
             parts.append(
                 f'<line x1="{L}" y1="{gy:.1f}" x2="{W - R}" y2="{gy:.1f}" '
-                f'stroke="rgba(148,163,184,.14)" stroke-width="1"/>'
+                f'stroke="rgba(148,163,184,.28)" stroke-width="1"/>'
                 f'<text x="{L - 8}" y="{gy + 3.5:.1f}" text-anchor="end" '
-                f'font-size="10.5" fill="#5e6b8c">{self._fmt_magic(round(gv))}</text>'
+                f'font-size="10.5" fill="#7b8794">{self._fmt_magic(round(gv))}</text>'
             )
         pts = [(X(i), Y(v)) for i, (ts, v) in enumerate(points)]
         line = " ".join(
@@ -1534,42 +1548,42 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         base_y = Y(points[0][1])
         parts.append(
             '<defs><linearGradient id="hdskyMagArea" x1="0" y1="0" x2="0" y2="1">'
-            '<stop offset="0" stop-color="#f6c453" stop-opacity=".30"/>'
-            '<stop offset="1" stop-color="#f6c453" stop-opacity="0"/>'
+            '<stop offset="0" stop-color="#f0b429" stop-opacity=".32"/>'
+            '<stop offset="1" stop-color="#f0b429" stop-opacity="0"/>'
             "</linearGradient></defs>"
         )
         parts.append(
             f'<line x1="{L}" y1="{base_y:.1f}" x2="{W - R}" y2="{base_y:.1f}" '
-            f'stroke="rgba(246,196,83,.4)" stroke-dasharray="4 5" stroke-width="1"/>'
+            f'stroke="rgba(224,169,46,.55)" stroke-dasharray="4 5" stroke-width="1"/>'
             f'<text x="{W - R}" y="{base_y - 5:.1f}" text-anchor="end" '
-            f'font-size="10" fill="#8a7647">起点 {self._fmt_magic(points[0][1])}</text>'
+            f'font-size="10" fill="#a16207">起点 {self._fmt_magic(points[0][1])}</text>'
         )
         parts.append(f'<path d="{area}" fill="url(#hdskyMagArea)"/>')
         parts.append(
-            f'<path d="{line}" fill="none" stroke="#f6c453" stroke-width="2.4" '
+            f'<path d="{line}" fill="none" stroke="#e0a92e" stroke-width="2.4" '
             f'stroke-linecap="round" stroke-linejoin="round"/>'
         )
         if n <= 90:
             for i, (x, y) in enumerate(pts):
                 last = i == n - 1
                 r = 5 if last else 3
-                fill = "#ffe08a" if last else "#f6c453"
+                fill = "#f6c453" if last else "#e0a92e"
                 parts.append(
                     f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{fill}" '
-                    f'stroke="#0e1528" stroke-width="2"/>'
+                    f'stroke="#ffffff" stroke-width="2"/>'
                 )
                 if last:
                     parts.append(
                         f'<circle cx="{x:.1f}" cy="{y:.1f}" r="10" fill="none" '
-                        f'stroke="rgba(246,196,83,.35)" stroke-width="1.5"/>'
+                        f'stroke="rgba(224,169,46,.32)" stroke-width="1.5"/>'
                     )
         else:
             lx, ly = pts[-1]
             parts.append(
-                f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="5" fill="#ffe08a" '
-                f'stroke="#0e1528" stroke-width="2"/>'
+                f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="5" fill="#f6c453" '
+                f'stroke="#ffffff" stroke-width="2"/>'
                 f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="10" fill="none" '
-                f'stroke="rgba(246,196,83,.35)" stroke-width="1.5"/>'
+                f'stroke="rgba(224,169,46,.32)" stroke-width="1.5"/>'
             )
         step = max(1, math.ceil(n / 6))
         idxs = list(range(0, n, step))
@@ -1579,7 +1593,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             label = time.strftime("%H:%M", time.localtime(points[i][0]))
             parts.append(
                 f'<text x="{X(i):.1f}" y="{H - 8}" text-anchor="middle" '
-                f'font-size="10.5" fill="#5e6b8c">{label}</text>'
+                f'font-size="10.5" fill="#7b8794">{label}</text>'
             )
         lx, ly = pts[-1]
         bw = 78
@@ -1600,7 +1614,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
 
     def _build_bonus_chart_card(self, points: List[tuple]) -> dict:
-        """详情页「魔力走势 · 心跳采样」卡片（深色风格对齐原版看板）。"""
+        """详情页「魔力走势 · 心跳采样」卡片（日间浅色风格，结构对齐原版看板）。"""
         svg = self._bonus_chart_svg(points)
         if svg:
             first_v = points[0][1]
@@ -1608,52 +1622,53 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             diff = last_v - first_v
             pct = (diff / first_v * 100) if first_v else 0.0
             if diff > 0:  # 红涨绿跌
-                delta_color, delta_bg = "#ef5350", "rgba(239,83,80,.16)"
+                delta_color, delta_bg = "#c62828", "rgba(239,83,80,.12)"
             elif diff < 0:
-                delta_color, delta_bg = "#4caf50", "rgba(76,175,80,.16)"
+                delta_color, delta_bg = "#2e7d32", "rgba(76,175,80,.12)"
             else:
-                delta_color, delta_bg = "#8f9bb8", "rgba(143,155,184,.16)"
+                delta_color, delta_bg = "#6b7280", "rgba(107,114,128,.12)"
             delta_txt = f"{diff:+,.1f}" if abs(diff) < 1000 else f"{diff:+,.0f}"
             meta = (
-                f'<span>起点 <b style="color:#e8edf7">{self._fmt_magic(first_v)}</b></span>'
-                '<span style="color:#5e6b8c">→</span>'
-                f'<span>当前 <b style="color:#ffe08a">{self._fmt_magic(last_v)}</b></span>'
+                f'<span>起点 <b style="color:#1f2937">{self._fmt_magic(first_v)}</b></span>'
+                '<span style="color:#9ca3af">→</span>'
+                f'<span>当前 <b style="color:#b45309">{self._fmt_magic(last_v)}</b></span>'
                 f'<span style="background:{delta_bg};color:{delta_color};padding:2px 8px;'
                 f'border-radius:99px;font-weight:600">{delta_txt} ({pct:+.1f}%)</span>'
             )
             body = svg
             legend = (
                 '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;'
-                'font-size:11px;color:#8f9bb8">'
+                'font-size:11px;color:#6b7280">'
                 '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
-                'background:#f6c453;margin-right:5px"></i>魔力（结算后跳变）</span>'
+                'background:#e0a92e;margin-right:5px"></i>魔力（结算后跳变）</span>'
                 '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
-                'background:rgba(246,196,83,.4);margin-right:5px"></i>采样起点基线</span>'
+                'background:rgba(224,169,46,.4);margin-right:5px"></i>采样起点基线</span>'
                 '<span><i style="display:inline-block;width:8px;height:8px;border-radius:2px;'
-                'background:rgba(148,163,184,.4);margin-right:5px"></i>每轮定时采样</span>'
+                'background:rgba(148,163,184,.5);margin-right:5px"></i>每轮定时采样</span>'
                 "</div>"
             )
         else:
             meta = ""
             body = (
                 '<div style="height:150px;display:flex;align-items:center;justify-content:center;'
-                'color:#5e6b8c;font-size:13px">数据积累中：每次任务同步魔力值后记录一次心跳采样，'
+                'color:#9ca3af;font-size:13px">数据积累中：每次任务同步魔力值后记录一次心跳采样，'
                 "积累 2 个点后显示走势…</div>"
             )
             legend = ""
         html = (
-            '<div style="background:linear-gradient(180deg,#18223e,#0e162a);'
-            'border:1px solid rgba(246,196,83,.18);border-radius:14px;'
+            '<div style="background:#ffffff;'
+            'border:1px solid rgba(15,23,42,.08);box-shadow:0 1px 2px rgba(15,23,42,.04);'
+            'border-radius:14px;'
             'padding:14px 16px 10px;margin-bottom:8px">'
             '<div style="display:flex;justify-content:space-between;align-items:center;'
             'gap:12px;flex-wrap:wrap;margin-bottom:6px">'
-            '<div style="display:flex;align-items:center;gap:8px;color:#e8edf7;'
+            '<div style="display:flex;align-items:center;gap:8px;color:#1f2937;'
             'font-weight:700;font-size:14px">'
             '<span style="width:3px;height:14px;border-radius:2px;'
             'background:linear-gradient(180deg,#f6c453,#e0a92e);display:inline-block"></span>'
             "魔力走势 · 心跳采样</div>"
             '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;'
-            f'font-size:12px;color:#8f9bb8">{meta}</div>'
+            f'font-size:12px;color:#6b7280">{meta}</div>'
             "</div>" + body + legend + "</div>"
         )
         return {
