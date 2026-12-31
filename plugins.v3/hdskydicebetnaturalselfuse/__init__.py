@@ -22,13 +22,13 @@ from app.sdk.network import RequestUtils
 
 
 class HdskyDiceBetNaturalSelfUse(_PluginBase):
-    """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，保留拟人节奏与浏览路径。"""
+    """HDSky 空论坛掷骰子自用版：按 MoviePilot V3 规范迁移，移除拟人行为，按周期直接执行。"""
 
     plugin_name = "空论坛掷骰子·自用版"
-    plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
+    plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.8"
+    plugin_version = "3.0.9"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -64,7 +64,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _notify = False
     _onlyonce = False
     _pause_until_next_day = False  # 一次性：中止当日投注，次日非休息时段恢复
-    _cron = "*/3 * * * *"  # 推荐 */3：频次与拟人的平衡点；实际以 MP 已保存配置为准（fallback */5）
+    _cron = "*/3 * * * *"  # 推荐 */3（贴合开奖节奏）；实际以 MP 已保存配置为准（fallback */5）
     _site_id: Optional[int] = None
     _cookie = ""
     _ua = DEFAULT_UA
@@ -88,21 +88,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _last_plan_skip = ""
     _auto_delete_rating_pm = True
     _history_days = 90
-    # 拟人行为
-    _humanize = True
-    _scan_jitter_sec = 90
-    # 推荐参数（仅注释，不写死；实际值以 MP 配置为准）
+    # 开奖时间窗（距开奖剩余分钟）
     # 发帖下限 3 分：兼顾窗口覆盖与不贴开奖线；再小会贴近开奖、风险上升
     _bet_before_draw_min = 8
     _bet_before_draw_max = 10
     DRAW_CYCLE_MAX_MIN = 10          # 站点倒计时约 10 分，封顶不变
-    _pre_bet_delay_min = 8
-    _pre_bet_delay_max = 45          # 推荐 30：真人阅读节奏，45 偏长会吃掉窗口
-    _reply_jitter_ratio = 0.4
-    _skip_bet_prob = 0.15            # 保留 0.15：拟人核心，勿调低
-    _amount_jitter_pct = 0.05
-    _idle_hours = "2-7"
-    _fake_browse_max = 2             # 保留 2：拟人动作，勿调低
+    _idle_hours = "2-7"              # 仅用于评分短讯清理避开时段（不影响下注）
     _one_topic_per_run = True
     _username = ""
     _scheduler: Optional[BackgroundScheduler] = None
@@ -198,38 +189,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._cooldown_minutes = self._to_optional_int(config.get("cooldown_minutes"))
         self._auto_delete_rating_pm = bool(config.get("auto_delete_rating_pm", True))
         self._history_days = self._cfg_int(config, "history_days", 90, 7, 3650)
-        self._humanize = bool(config.get("humanize", True))
-        self._scan_jitter_sec = self._cfg_int(config, "scan_jitter_sec", 90, 0, 600)
         self._bet_before_draw_min = self._cfg_int(config, "bet_before_draw_min", 8, 0, 10)  # 推荐 3，仅提示不强制
         self._bet_before_draw_max = max(
             self._bet_before_draw_min,
             self._cfg_int(config, "bet_before_draw_max", 10, 0, 10),
         )
-        self._pre_bet_delay_min = self._cfg_int(config, "pre_bet_delay_min", 8, 0, 300)
-        self._pre_bet_delay_max = max(
-            self._pre_bet_delay_min,
-            self._cfg_int(config, "pre_bet_delay_max", 45, 0, 300),  # 推荐 30，仅提示不强制
-        )
-        try:
-            self._reply_jitter_ratio = min(
-                0.9, max(0.0, float(self._cfg(config, "reply_jitter_ratio", 0.4)))
-            )
-        except (TypeError, ValueError):
-            self._reply_jitter_ratio = 0.4
-        try:
-            self._skip_bet_prob = min(
-                0.8, max(0.0, float(self._cfg(config, "skip_bet_prob", 0.15)))
-            )
-        except (TypeError, ValueError):
-            self._skip_bet_prob = 0.15
-        try:
-            self._amount_jitter_pct = min(
-                0.3, max(0.0, float(self._cfg(config, "amount_jitter_pct", 0.05)))
-            )
-        except (TypeError, ValueError):
-            self._amount_jitter_pct = 0.05
         self._idle_hours = self._cfg_str(config, "idle_hours", "2-7")
-        self._fake_browse_max = self._cfg_int(config, "fake_browse_max", 2, 0, 10)
         self._one_topic_per_run = bool(config.get("one_topic_per_run", True))
         try:
             self._username = str(self.get_data("username") or "").strip()
@@ -268,8 +233,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 func=self.run_once,
                 trigger="date",
                 run_date=datetime.now(tz=pytz.timezone(settings.TZ)) + timedelta(seconds=3),
-                kwargs={"skip_jitter": True},
-                name="空论坛掷骰子·拟人 立即执行",
+                name="空论坛掷骰子 立即执行",
             )
             if self._scheduler.get_jobs():
                 self._scheduler.start()
@@ -334,7 +298,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return [
             {
                 "id": "HdskyDiceBetNaturalSelfUse.Run",
-                "name": "空论坛掷骰子·拟人",
+                "name": "空论坛掷骰子",
                 "trigger": trigger,
                 "func": self.run_once,
                 "kwargs": {},
@@ -559,7 +523,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                                 "model": "cron",
                                                                                                 "label": "执行周期",
                                                                                                 "placeholder": "*/5 * * * *",
-                                                                                                "hint": "推荐 */3（频次与拟人的平衡）；当前值以你保存的配置为准；拟人启动另有随机抖动",
+                                                                                                "hint": "推荐 */3（贴合开奖节奏）；当前值以你保存的配置为准",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -740,44 +704,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 {
                                                 "component": "VCol",
                                                 "props": {
-                                                                "cols": 12
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VAlert",
-                                                                                "props": {
-                                                                                                "type": "info",
-                                                                                                "variant": "tonal",
-                                                                                                "density": "compact",
-                                                                                                "text": "🎭 拟人行为：抖动启动、开奖时间窗、进帖停顿、假浏览、偶尔跳过、金额微抖。可整体关闭。"
-                                                                                }
-                                                                }
-                                                ]
-                                }
-                ]
-}, {
-                "component": "VRow",
-                "content": [
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VSwitch",
-                                                                                "props": {
-                                                                                                "model": "humanize",
-                                                                                                "label": "启用拟人行为",
-                                                                                                "color": "primary"
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
                                                                 "cols": 12,
                                                                 "md": 3
                                                 },
@@ -802,54 +728,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                 {
                                                                                 "component": "VTextField",
                                                                                 "props": {
-                                                                                                "model": "scan_jitter_sec",
-                                                                                                "label": "启动抖动上限(秒)",
-                                                                                                "type": "number",
-                                                                                                "hint": "每次启动前随机 0~N 秒",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "idle_hours",
-                                                                                                "label": "不活跃时段",
-                                                                                                "type": "text",
-                                                                                                "placeholder": "2-7",
-                                                                                                "hint": "如 2-7 表示 02:00~07:00 跳过（短讯清理同样避开此时段）",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                }
-                ]
-}, {
-                "component": "VRow",
-                "content": [
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
                                                                                                 "model": "bet_before_draw_min",
                                                                                                 "label": "最早距开奖(分钟)",
                                                                                                 "type": "number",
                                                                                                 "max": 10,
-                                                                                                "hint": "推荐 3；发帖下限距开奖分钟数，再小会贴近开奖线；选题时会自动预留拟人延迟缓冲",
+                                                                                                "hint": "推荐 3；发帖下限距开奖分钟数，再小会贴近开奖线",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -885,109 +768,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                 {
                                                                                 "component": "VTextField",
                                                                                 "props": {
-                                                                                                "model": "pre_bet_delay_min",
-                                                                                                "label": "进帖后最少等待(秒)",
-                                                                                                "type": "number",
-                                                                                                "hint": "推荐 8；进帖后模拟阅读的等待下限",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "pre_bet_delay_max",
-                                                                                                "label": "进帖后最多等待(秒)",
-                                                                                                "type": "number",
-                                                                                                "hint": "推荐 30；真人阅读节奏，偏大会占用下注窗口（默认 30）",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                }
-                ]
-}, {
-                "component": "VRow",
-                "content": [
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "skip_bet_prob",
-                                                                                                "label": "看了不下概率",
-                                                                                                "type": "number",
-                                                                                                "hint": "推荐 0.15=15%（拟人核心，勿调低）；0~0.8",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "amount_jitter_pct",
-                                                                                                "label": "金额抖动比例",
-                                                                                                "type": "number",
-                                                                                                "hint": "如 0.05=±5%；倍投链金额不抖",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "reply_jitter_ratio",
-                                                                                                "label": "多注间隔抖动比例",
-                                                                                                "type": "number",
-                                                                                                "hint": "如 0.4 表示间隔 ±40%",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "fake_browse_max",
-                                                                                                "label": "假浏览帖数上限",
-                                                                                                "type": "number",
-                                                                                                "hint": "推荐 2（拟人动作，勿调低）；下注前随机点开 0~N 个已结帖",
+                                                                                                "model": "idle_hours",
+                                                                                                "label": "短讯清理避开时段",
+                                                                                                "type": "text",
+                                                                                                "placeholder": "2-7",
+                                                                                                "hint": "如 2-7 表示 02:00~07:00 不清理评分短讯（不影响下注）",
                                                                                                 "persistent-hint": True
                                                                                 }
                                                                 }
@@ -1018,23 +803,15 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "cooldown_minutes": 11,
             "auto_delete_rating_pm": True,
             "reply_interval": 30,
-            "cron": "*/3 * * * *",  # 推荐 */3（频次与拟人的平衡）
+            "cron": "*/3 * * * *",  # 推荐 */3（贴合开奖节奏）
             "max_daily_bets": "",
             "max_daily_tickets": "",
             "stop_loss": "",
             "history_days": 90,
-            "humanize": True,
             "one_topic_per_run": True,
-            "scan_jitter_sec": 90,
             "idle_hours": "2-7",
             "bet_before_draw_min": 3,   # 推荐 3
             "bet_before_draw_max": 10,
-            "pre_bet_delay_min": 8,
-            "pre_bet_delay_max": 30,    # 推荐 30
-            "skip_bet_prob": 0.15,
-            "amount_jitter_pct": 0.05,
-            "reply_jitter_ratio": 0.4,
-            "fake_browse_max": 2,
         }
 
     def get_page(self) -> List[dict]:
@@ -2173,24 +1950,18 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # ------------------------------------------------------------------ #
     # 主流程
     # ------------------------------------------------------------------ #
-    def run_once(self, skip_jitter: bool = False):
+    def run_once(self):
         if not self._run_lock.acquire(blocking=False):
             logger.warning(f"{self.LOG_TAG}上一次任务仍在执行，跳过")
             return
         try:
-            if self._humanize and not skip_jitter and self._scan_jitter_sec > 0:
-                jitter = random.randint(0, self._scan_jitter_sec)
-                if jitter > 0:
-                    logger.info(f"{self.LOG_TAG}拟人启动抖动 {jitter}s")
-                    time.sleep(jitter)
             next_run = self._next_cron_time()
             logger.info(f"{self.LOG_TAG}====== 开始执行 ======")
             logger.info(
                 f"{self.LOG_TAG}配置: mode={self._bet_mode} "
                 f"bet_amount={self._bet_amount} "
-                f"interval={self._reply_interval}s humanize={self._humanize} "
-                f"window=sel[{self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0:.1f},"
-                f"{self._effective_draw_max_min():g}] bet[{self._bet_before_draw_min},"
+                f"interval={self._reply_interval}s "
+                f"window=[{self._bet_before_draw_min},"
                 f"{self._effective_draw_max_min():g}]m "
                 f"martingale_side={self._martingale_start_side} "
                 f"auto_del_pm={self._auto_delete_rating_pm} "
@@ -2261,13 +2032,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             return "站点 Cookie 无效或无法识别用户名"
         logger.info(f"{self.LOG_TAG}当前用户={self._username}")
 
-        if self._humanize and self._in_idle_hours():
-            return f"不活跃时段({self._idle_hours})，跳过下注"
-
         # 先同步未结算记录与观影券（即使已手动中止，也照常结算/清理）
         self._sync_pending_results()
         self._refresh_today_tickets()
-        self._human_pause(0.4, 1.8)
 
         if self._auto_delete_rating_pm and self._rating_pm_due_today():
             try:
@@ -2276,7 +2043,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     logger.info(f"{self.LOG_TAG}评分短讯清空: {pm_msg}")
             except Exception as e:
                 logger.warning(f"{self.LOG_TAG}评分短讯清空失败: {e}")
-            self._human_pause(0.5, 2.0)
 
         # 手动中止：当日不再下注（结算/短讯清理仍继续；次日跨日由 _ensure_martingale_day 重置后自动恢复）
         mg_now = dict(self.get_data("martingale") or {})
@@ -2314,18 +2080,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         topics = self._list_forum_topics(pages=2)
         self._refresh_draw_history(topics)
         open_topics = [t for t in topics if t.get("open")]
-        if self._humanize:
-            open_topics = [t for t in open_topics if self._topic_in_select_window(t)]
+        open_topics = [t for t in open_topics if self._topic_in_select_window(t)]
         logger.info(
             f"{self.LOG_TAG}论坛主题: 解析={len(topics)}，可下注={len(open_topics)}，"
             f"已开奖={sum(1 for t in topics if t.get('result'))}"
-            + (
-                f"，选题窗={self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0:.1f}"
-                f"-{self._effective_draw_max_min():g}分 "
-                f"发帖窗={self._bet_before_draw_min}-{self._effective_draw_max_min():g}分"
-                if self._humanize
-                else ""
-            )
+            f"，时间窗={self._bet_before_draw_min}-{self._effective_draw_max_min():g}分"
         )
         for t in topics[:8]:
             logger.debug(
@@ -2333,7 +2092,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"locked={t.get('locked')} result={t.get('result')} draw={t.get('draw_time')}"
             )
         if not open_topics:
-            return "当前没有可下注帖子" + ("（或均不在开奖时间窗）" if self._humanize else "")
+            return "当前没有可下注帖子（或均不在开奖时间窗）"
 
         # 魔力不足：仅暂停本轮下注，定时任务继续，下轮再判断
         need_bonus = self._estimate_bet_need()
@@ -2349,16 +2108,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if mode == "martingale" and self._martingale_has_pending():
             return "倍投有未结算注单，等待开奖后再下"
 
-        if self._humanize:
-            self._fake_browse_topics(topics)
-
-        # 优先最早开奖的开放帖；拟人时打乱同优先级，避免永远压同一顺序
+        # 优先最早开奖的开放帖
         open_topics.sort(key=lambda x: x.get("draw_time") or "")
-        if self._humanize and len(open_topics) > 1:
-            # 只在前 3 个候选里随机挑一个先看，更像人工扫帖
-            head = open_topics[: min(3, len(open_topics))]
-            random.shuffle(head)
-            open_topics = head + open_topics[len(head) :]
 
         acted = []
         for topic in open_topics:
@@ -2386,16 +2137,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     break
             if self._check_pl_stop():
                 break
-
-            if self._humanize and self._skip_bet_prob > 0 and random.random() < self._skip_bet_prob:
-                logger.info(
-                    f"{self.LOG_TAG}拟人跳过主题#{topic['topic_id']} "
-                    f"(概率 {self._skip_bet_prob})"
-                )
-                acted.append(f"拟人跳过#{topic['topic_id']}")
-                if self._one_topic_per_run or mode == "martingale":
-                    break
-                continue
 
             # 二次确认帖内是否已下注 / 是否已锁定
             detail = self._fetch_topic_detail(topic["topic_id"])
@@ -2436,14 +2177,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 )
                 continue
 
-            if self._humanize:
-                delay = random.randint(self._pre_bet_delay_min, self._pre_bet_delay_max)
-                logger.info(
-                    f"{self.LOG_TAG}拟人进帖停顿 {delay}s 后下注 "
-                    f"主题#{topic['topic_id']}"
-                )
-                time.sleep(delay)
-
             logger.info(
                 f"{self.LOG_TAG}准备下注 主题#{topic['topic_id']} => "
                 f"{', '.join(f'{t} {a}' for t, a in todo)} "
@@ -2465,7 +2198,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     acted.append(f"达本轮止损，已重置为初始金额@#{topic['topic_id']}")
                     break
                 if idx > 0 and self._reply_interval > 0:
-                    wait_s = self._jittered_reply_interval()
+                    wait_s = max(1, int(self._reply_interval))
                     logger.info(
                         f"{self.LOG_TAG}同帖多注等待 {wait_s}s "
                         f"后继续 {bet_type} {amount}"
@@ -3243,7 +2976,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         amount: int,
         topic: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, str]:
-        # 发帖前二次校验时间窗：拟人延迟与网络往返可能已把窗口耗掉
+        # 发帖前二次校验时间窗：网络往返可能已把窗口耗掉
         if topic is not None and not self._topic_in_bet_window(topic):
             return False, "已离开下注时间窗"
         body = f"{bet_type} {amount}"
@@ -3251,11 +2984,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             f"/forums.php?action=viewtopic&forumid={self.FORUM_ID}&topicid={topic_id}"
         )
         topic_url = urljoin(self.BASE_URL + "/", topic_path.lstrip("/"))
-        # 回帖前再看一眼主题，Referer 指向帖内（更像人工）
+        # 回帖前再看一眼主题，确认仍可回复（Referer 指向帖内）
         if self._get(topic_path, referer=self._last_referer) is None:
             logger.warning(f"{self.LOG_TAG}下注前预览主题失败 #{topic_id}，跳过发帖")
             return False, "预览失败"
-        self._human_pause(0.6, 2.2)
         html = self._post(
             "/forums.php?action=post",
             data={"id": topic_id, "type": "reply", "body": body},
@@ -3266,7 +2998,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             # 复查三态：确认已下注→直接成功；无法确认→绝不重试（fail-safe）；
             # 仅明确未下注才重试。CDN/网络不确定时重试正是双注的根因。
             reason = getattr(self, "_last_post_error", "") or "无响应"
-            self._human_pause(1.5, 3.0)
             recheck = self._site_has_bet_topic_type(topic_id, bet_type)
             if recheck is True:
                 logger.info(f"{self.LOG_TAG}重试前确认已下注 #{topic_id} {bet_type}")
@@ -3288,7 +3019,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 reason = getattr(self, "_last_post_error", "") or reason
                 # 第二次响应同样可能丢失：套用三态复查，帖已写入就按成功认账，
                 # 无法确认则判失败交由主循环对账兜底，绝不冒然再重试造成第三注。
-                self._human_pause(1.5, 3.0)
                 recheck2 = self._site_has_bet_topic_type(topic_id, bet_type)
                 if recheck2 is True:
                     logger.info(f"{self.LOG_TAG}重试后复查确认已下注 #{topic_id} {bet_type}")
@@ -3303,7 +3033,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if "该页面必须在登录后才能访问" in html:
             return False, "Cookie 失效"
         # 成功后通常会跳回主题；再读一次确认对应类型是否出现（最新回复在末页）
-        self._human_pause(0.5, 1.5)
         try:
             detail = self._fetch_topic_detail(topic_id, max_pages=2, latest=True)
         except Exception as e:  # noqa: BLE001
@@ -3998,7 +3727,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         # CDN 延迟兜底：首读未发现新增楼层时，隔几秒复读一次取较大值，
         # 避免刚发的帖尚未被 CDN 刷新而漏补记。
         if n_forum <= n_hist:
-            self._human_pause(3.0, 5.0)
             detail2, floors2 = _read_floors()
             if len(floors2) > n_forum:
                 detail, forum_floors = detail2, floors2
@@ -4293,57 +4021,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     # ------------------------------------------------------------------ #
     # 工具
     # ------------------------------------------------------------------ #
-    # ------------------------------------------------------------------ #
-    # 拟人辅助
-    # ------------------------------------------------------------------ #
-    def _human_pause(self, low: float, high: float):
-        if not self._humanize:
-            return
-        low = max(0.0, float(low))
-        high = max(low, float(high))
-        time.sleep(random.uniform(low, high))
-
-    def _humanize_amount(self, amount: int) -> int:
-        if not self._humanize or self._amount_jitter_pct <= 0:
-            return self._clamp_amount(amount)
-        factor = 1.0 + random.uniform(-self._amount_jitter_pct, self._amount_jitter_pct)
-        jittered = int(round(amount * factor))
-        # 金额略取整到 10，更像手填
-        if jittered >= 100:
-            jittered = int(round(jittered / 10.0) * 10)
-        return self._clamp_amount(jittered)
-
-    def _jittered_reply_interval(self) -> int:
-        base = max(1, int(self._reply_interval))
-        if not self._humanize or self._reply_jitter_ratio <= 0:
-            return base
-        delta = base * self._reply_jitter_ratio
-        val = int(round(random.uniform(base - delta, base + delta)))
-        return max(5, val)
-
-    def _in_idle_hours(self) -> bool:
-        raw = (self._idle_hours or "").strip()
-        if not raw or raw in ("0", "-", "无", "off", "none"):
-            return False
-        m = re.match(r"^(\d{1,2})(?::(\d{2}))?\s*[-~～到至]\s*(\d{1,2})(?::(\d{2}))?$", raw)
-        if not m:
-            logger.warning(f"{self.LOG_TAG}无法解析不活跃时段: {raw}")
-            return False
-        start_h, start_m = int(m.group(1)), int(m.group(2) or 0)
-        end_h, end_m = int(m.group(3)), int(m.group(4) or 0)
-        if not (0 <= start_h <= 23 and 0 <= end_h <= 23 and 0 <= start_m < 60 and 0 <= end_m < 60):
-            return False
-        now = datetime.now(tz=pytz.timezone(settings.TZ))
-        minutes = now.hour * 60 + now.minute
-        start = start_h * 60 + start_m
-        end = end_h * 60 + end_m
-        if start == end:
-            return False
-        if start < end:
-            return start <= minutes < end
-        # 跨午夜，如 23-6
-        return minutes >= start or minutes < end
-
     def _topic_remain_min(self, topic: Dict[str, Any]) -> Optional[float]:
         """距开奖剩余分钟；无开奖时间/解析失败返回 None（视为可下注）。"""
         draw = (topic.get("draw_time") or "").strip()
@@ -4362,25 +4039,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         """窗口上限封顶到站点真实节奏（相邻开奖约 11 分钟）。"""
         return float(min(self._bet_before_draw_max, self.DRAW_CYCLE_MAX_MIN))
 
-    def _human_delay_buffer_sec(self) -> float:
-        """选题到发帖之间的拟人延迟预估（秒），选题端据此预留缓冲。"""
-        if not self._humanize:
-            return 0.0
-        sec = self._fake_browse_max * 12.0   # 假浏览：每帖 GET + pause 上界
-        sec += 18.0                           # 二次确认详情（多页 GET）
-        sec += self._pre_bet_delay_max        # 进帖停顿上界
-        sec += 10.0                           # 发帖前预览 GET + pause
-        sec += 20.0                           # 网络/结算余量
-        return sec
-
     def _topic_in_select_window(self, topic: Dict[str, Any]) -> bool:
-        """选题窗口：下限=基础下限+拟人延迟缓冲，上限封顶真实节奏。
-        确保耗完拟人延迟后，发帖时仍落在下注窗口内，不再整轮白跑。"""
+        """选题窗口：距开奖剩余分钟需落在 [下限, 上限] 内，避免贴开奖线或过早。"""
         mins = self._topic_remain_min(topic)
         if mins is None:
             return True
         hi = self._effective_draw_max_min()
-        lo = self._bet_before_draw_min + self._human_delay_buffer_sec() / 60.0
+        lo = float(self._bet_before_draw_min)
         if lo >= hi:
             lo = max(1.0, hi - 1.0)
         ok = lo <= mins <= hi
@@ -4406,28 +4071,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"剩余{mins:.1f}分 需要[{lo:g},{hi:g}]"
             )
         return ok
-
-    def _fake_browse_topics(self, topics: List[Dict[str, Any]]):
-        if not self._humanize or self._fake_browse_max <= 0:
-            return
-        closed = [
-            t
-            for t in topics
-            if t.get("topic_id") and (t.get("result") or t.get("locked") or not t.get("open"))
-        ]
-        if not closed:
-            return
-        n = random.randint(0, min(self._fake_browse_max, len(closed)))
-        if n <= 0:
-            return
-        samples = random.sample(closed, n)
-        forum_ref = f"{self.BASE_URL}/forums.php?action=viewforum&forumid={self.FORUM_ID}"
-        for t in samples:
-            tid = t["topic_id"]
-            path = f"/forums.php?action=viewtopic&forumid={self.FORUM_ID}&topicid={tid}"
-            logger.info(f"{self.LOG_TAG}拟人假浏览主题#{tid}")
-            self._get(path, referer=forum_ref)
-            self._human_pause(1.0, 4.0)
 
     @staticmethod
     def _clamp_amount(value: Any) -> int:
