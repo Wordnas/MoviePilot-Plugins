@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.6"
+    plugin_version = "3.0.7"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -116,6 +116,38 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         value = config.get(key)
         return default if value is None or value == "" else value
 
+    @classmethod
+    def _cfg_int(cls, config: dict, key: str, default: int, lo: int, hi: int) -> int:
+        """读取整数配置：非法值/溢出/超界一律钳制到 [lo, hi]，保证 init_plugin 不抛异常。"""
+        value = cls._cfg(config, key, default)
+        try:
+            n = int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            n = default
+        return max(lo, min(hi, n))
+
+    @staticmethod
+    def _cfg_str(config: dict, key: str, default: str) -> str:
+        value = config.get(key)
+        if value is None or value == "":
+            return default
+        return str(value).strip()
+
+    @staticmethod
+    def _safe_cron(raw: str) -> str:
+        """校验 cron 表达式；非法时回退 */5，避免 get_service 抛异常导致定时任务注册失败。"""
+        text = (raw or "").strip()
+        if not text:
+            return "*/5 * * * *"
+        try:
+            CronTrigger.from_crontab(text)
+            return text
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                f"{HdskyDiceBetNaturalSelfUse.LOG_TAG}执行周期表达式无效({text})，回退 */5 * * * *: {e}"
+            )
+            return "*/5 * * * *"
+
     def get_data(self, key: Optional[str] = None):
         """读插件状态：状态库（Postgres）瞬时不可用时短暂重试，仍失败则抛出，由本轮优雅跳过。"""
         last: Optional[Exception] = None
@@ -146,40 +178,37 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._notify = bool(config.get("notify"))
         self._onlyonce = bool(config.get("onlyonce"))
         self._pause_until_next_day = bool(config.get("pause_until_next_day", False))
-        self._cron = str(self._cfg(config, "cron", "*/5 * * * *")).strip()  # 推荐 */3，仅提示不强制
+        self._cron = self._safe_cron(self._cfg_str(config, "cron", "*/5 * * * *"))
         self._site_id = self._normalize_site_id(config.get("site_id"))
         self._bet_mode = "martingale"  # 固定为倍投模式
-        self._bet_amount = self._clamp_amount(config.get("bet_amount", 100))
-        self._reply_interval = self._clamp_interval(config.get("reply_interval", 30))
+        self._bet_amount = self._clamp_amount(self._cfg(config, "bet_amount", 500))
+        self._reply_interval = self._clamp_interval(self._cfg(config, "reply_interval", 30))
         self._max_daily_bets = self._to_optional_int(config.get("max_daily_bets"))
         self._max_daily_tickets = self._to_optional_int(config.get("max_daily_tickets"))
         self._stop_loss = self._to_optional_int(config.get("stop_loss"))
-        side = (config.get("martingale_start_side") or "大").strip()
+        side = self._cfg_str(config, "martingale_start_side", "大")
         self._martingale_start_side = side if side in ("大", "小") else "大"
-        dm = str(self._cfg(config, "direction_mode", "trend") or "trend").strip().lower()
+        dm = self._cfg_str(config, "direction_mode", "trend").lower()
         self._direction_mode = dm if dm in ("fixed", "trend", "anti") else "trend"
-        try:
-            self._trend_n = max(1, min(20, int(float(self._cfg(config, "trend_n", 5)))))
-        except (TypeError, ValueError):
-            self._trend_n = 5
-        tp = str(self._cfg(config, "tie_policy", "keep") or "keep").strip()
+        self._trend_n = self._cfg_int(config, "trend_n", 5, 1, 20)
+        tp = self._cfg_str(config, "tie_policy", "keep")
         self._tie_policy = tp if tp in ("keep", "skip", "大", "小") else "keep"
         self._flat_below = self._to_optional_int(config.get("flat_below"))
         self._max_level = self._to_optional_int(config.get("max_level"))
         self._cooldown_minutes = self._to_optional_int(config.get("cooldown_minutes"))
         self._auto_delete_rating_pm = bool(config.get("auto_delete_rating_pm", True))
-        self._history_days = max(7, int(self._cfg(config, "history_days", 90)))
+        self._history_days = self._cfg_int(config, "history_days", 90, 7, 3650)
         self._humanize = bool(config.get("humanize", True))
-        self._scan_jitter_sec = max(0, int(self._cfg(config, "scan_jitter_sec", 90)))
-        self._bet_before_draw_min = max(0, int(self._cfg(config, "bet_before_draw_min", 8)))  # 推荐 3，仅提示不强制
+        self._scan_jitter_sec = self._cfg_int(config, "scan_jitter_sec", 90, 0, 600)
+        self._bet_before_draw_min = self._cfg_int(config, "bet_before_draw_min", 8, 0, 10)  # 推荐 3，仅提示不强制
         self._bet_before_draw_max = max(
             self._bet_before_draw_min,
-            int(self._cfg(config, "bet_before_draw_max", 10)),
+            self._cfg_int(config, "bet_before_draw_max", 10, 0, 10),
         )
-        self._pre_bet_delay_min = max(0, int(self._cfg(config, "pre_bet_delay_min", 8)))
+        self._pre_bet_delay_min = self._cfg_int(config, "pre_bet_delay_min", 8, 0, 300)
         self._pre_bet_delay_max = max(
             self._pre_bet_delay_min,
-            int(self._cfg(config, "pre_bet_delay_max", 45)),  # 推荐 30，仅提示不强制
+            self._cfg_int(config, "pre_bet_delay_max", 45, 0, 300),  # 推荐 30，仅提示不强制
         )
         try:
             self._reply_jitter_ratio = min(
@@ -199,19 +228,28 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
         except (TypeError, ValueError):
             self._amount_jitter_pct = 0.05
-        self._idle_hours = str(self._cfg(config, "idle_hours", "2-7")).strip()
-        self._fake_browse_max = max(0, int(self._cfg(config, "fake_browse_max", 2)))
+        self._idle_hours = self._cfg_str(config, "idle_hours", "2-7")
+        self._fake_browse_max = self._cfg_int(config, "fake_browse_max", 2, 0, 10)
         self._one_topic_per_run = bool(config.get("one_topic_per_run", True))
-        self._username = (self.get_data("username") or "").strip()
+        try:
+            self._username = str(self.get_data("username") or "").strip()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{self.LOG_TAG}读取用户名失败（不影响初始化）: {e}")
+            self._username = ""
 
         # 站点固定为天空（HDSky）：不再提供选择项，运行时自动匹配站点管理中的天空站
         hdsky_sites = self._list_hdsky_sites()
-        valid_ids = {int(s.get("id")) for s in hdsky_sites if s.get("id") is not None}
+        usable_sites = [
+            (self._normalize_site_id(s.get("id")), s)
+            for s in hdsky_sites
+            if isinstance(s, dict) and self._normalize_site_id(s.get("id")) is not None
+        ]
+        valid_ids = {sid for sid, _ in usable_sites}
         if self._site_id not in valid_ids:
-            if hdsky_sites:
-                self._site_id = int(hdsky_sites[0].get("id"))
+            if usable_sites:
+                self._site_id, first_site = usable_sites[0]
                 logger.info(
-                    f"{self.LOG_TAG}自动匹配天空站点: {hdsky_sites[0].get('name')}#{self._site_id}"
+                    f"{self.LOG_TAG}自动匹配天空站点: {first_site.get('name')}#{self._site_id}"
                 )
             else:
                 self._site_id = None
@@ -286,11 +324,18 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def get_service(self) -> List[Dict[str, Any]]:
         if not self._enabled or not self._cron:
             return []
+        try:
+            trigger = CronTrigger.from_crontab(self._cron)
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                f"{self.LOG_TAG}执行周期表达式无效({self._cron})，未注册定时任务: {e}"
+            )
+            return []
         return [
             {
                 "id": "HdskyDiceBetNaturalSelfUse.Run",
                 "name": "空论坛掷骰子·拟人",
-                "trigger": CronTrigger.from_crontab(self._cron),
+                "trigger": trigger,
                 "func": self.run_once,
                 "kwargs": {},
             }
@@ -1606,18 +1651,29 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _send_notification(self, title: str, text: str):
         if not self._notify:
             return
-        self.post_message(
-            mtype=NotificationType.SiteMessage,
-            title=title,
-            text=text,
-        )
+        try:
+            self.post_message(
+                mtype=NotificationType.SiteMessage,
+                title=title,
+                text=text,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{self.LOG_TAG}通知发送失败（已忽略）: {e}")
+
+    def _try_notify(self, func, *args, **kwargs):
+        """通知类附属动作失败只记告警，绝不影响下注、记账与结算主流程。"""
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{self.LOG_TAG}通知处理失败（已忽略）: {e}")
+            return None
 
     def _notify_bet_success(self, record: Dict[str, Any]):
         today = self._today_str()
         history = self.get_data("history") or []
         day_pl = self._summarize_pl(history, "day")
         bets_today = self._count_bets_on(history, today)
-        tickets_today = int((self.get_data("tickets_by_day") or {}).get(today, 0))
+        tickets_today = int((self.get_data("tickets_by_day") or {}).get(today, 0) or 0)
         mode_map = {"martingale": "倍投", "manual": "手动"}
         mode_text = mode_map.get(str(record.get("mode")), str(record.get("mode")))
         limit_bet = f" / {self._max_daily_bets}" if self._max_daily_bets else ""
@@ -1802,7 +1858,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             f"{self.LOG_TAG}{tag}本轮亏损 {current_pl:+d} 达止损线，"
             f"已重置为初始设定：金额={self._bet_amount} 方向={new_state['side']}，继续投注"
         )
-        self._notify_pl_stop(current_pl, self._stop_loss or 0)
+        self._try_notify(self._notify_pl_stop, current_pl, self._stop_loss or 0)
 
     def _check_pl_stop(self) -> bool:
         """兜底：本轮亏损触及止损线时重置为设定初始值并继续投注；返回是否发生重置。"""
@@ -1866,14 +1922,17 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 f"site_id={self._site_id} cron={self._cron} 下次周期≈{next_run}"
             )
             message = self._run_internal()
-            self.save_data(
-                "last_run",
-                {
-                    "time": self._now_str(),
-                    "message": message,
-                    "next_run": next_run,
-                },
-            )
+            try:
+                self.save_data(
+                    "last_run",
+                    {
+                        "time": self._now_str(),
+                        "message": message,
+                        "next_run": next_run,
+                    },
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"{self.LOG_TAG}last_run 写入失败（不影响本轮结果）: {e}")
             logger.info(f"{self.LOG_TAG}执行结果: {message}")
             logger.info(f"{self.LOG_TAG}====== 结束，下次周期≈{next_run} ======")
         except Exception as e:
@@ -1930,12 +1989,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if self._humanize and self._in_idle_hours():
             return f"不活跃时段({self._idle_hours})，跳过下注"
 
-        # 手动中止：当日不再下注（次日跨日由 _ensure_martingale_day 重置后自动恢复）
-        mg_now = dict(self.get_data("martingale") or {})
-        if mg_now.get("halted_by_manual") and mg_now.get("date") == self._today_str():
-            return "已手动中止今日投注，次日非休息时段按初始金额恢复"
-
-        # 先同步未结算记录与观影券
+        # 先同步未结算记录与观影券（即使已手动中止，也照常结算/清理）
         self._sync_pending_results()
         self._refresh_today_tickets()
         self._human_pause(0.4, 1.8)
@@ -1949,10 +2003,15 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 logger.warning(f"{self.LOG_TAG}评分短讯清空失败: {e}")
             self._human_pause(0.5, 2.0)
 
+        # 手动中止：当日不再下注（结算/短讯清理仍继续；次日跨日由 _ensure_martingale_day 重置后自动恢复）
+        mg_now = dict(self.get_data("martingale") or {})
+        if mg_now.get("halted_by_manual") and mg_now.get("date") == self._today_str():
+            return "已手动中止今日投注，次日非休息时段按初始金额恢复"
+
         today = self._today_str()
         history = self.get_data("history") or []
         bets_today = self._count_bets_on(history, today)
-        tickets_today = int((self.get_data("tickets_by_day") or {}).get(today, 0))
+        tickets_today = int((self.get_data("tickets_by_day") or {}).get(today, 0) or 0)
         logger.info(
             f"{self.LOG_TAG}今日统计: 下注={bets_today}"
             f"{'/' + str(self._max_daily_bets) if self._max_daily_bets else ''} "
@@ -1961,11 +2020,16 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         )
 
         if self._max_daily_bets is not None and bets_today >= self._max_daily_bets:
-            self._notify_daily_limit_stop("bets", bets_today, self._max_daily_bets)
+            self._try_notify(
+                self._notify_daily_limit_stop, "bets", bets_today, self._max_daily_bets
+            )
             return f"已达每日下注上限 {self._max_daily_bets}"
         if self._max_daily_tickets is not None and tickets_today >= self._max_daily_tickets:
-            self._notify_daily_limit_stop(
-                "tickets", tickets_today, self._max_daily_tickets
+            self._try_notify(
+                self._notify_daily_limit_stop,
+                "tickets",
+                tickets_today,
+                self._max_daily_tickets,
             )
             return f"已达每日观影券上限 {self._max_daily_tickets}（今日 {tickets_today}）"
 
@@ -2000,7 +2064,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         need_bonus = self._estimate_bet_need()
         ok_bonus, low_msg = self._bonus_allows_bet(need_bonus)
         if not ok_bonus:
-            self._notify_bonus_insufficient(self._current_bonus() or 0.0, need_bonus)
+            self._try_notify(
+                self._notify_bonus_insufficient, self._current_bonus() or 0.0, need_bonus
+            )
             return low_msg
 
         # 倍投：有未结算倍投单时不再追新帖，避免同轮多注破坏倍投链
@@ -2024,17 +2090,23 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             if self._max_daily_bets is not None and self._count_bets_on(
                 self.get_data("history") or [], today
             ) >= self._max_daily_bets:
-                self._notify_daily_limit_stop(
+                self._try_notify(
+                    self._notify_daily_limit_stop,
                     "bets",
                     self._count_bets_on(self.get_data("history") or [], today),
                     self._max_daily_bets,
                 )
                 break
             if self._max_daily_tickets is not None:
-                tickets_now = int((self.get_data("tickets_by_day") or {}).get(today, 0))
+                tickets_now = int(
+                    (self.get_data("tickets_by_day") or {}).get(today, 0) or 0
+                )
                 if tickets_now >= self._max_daily_tickets:
-                    self._notify_daily_limit_stop(
-                        "tickets", tickets_now, self._max_daily_tickets
+                    self._try_notify(
+                        self._notify_daily_limit_stop,
+                        "tickets",
+                        tickets_now,
+                        self._max_daily_tickets,
                     )
                     break
             if self._check_pl_stop():
@@ -2106,7 +2178,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 if self._max_daily_bets is not None and self._count_bets_on(
                     self.get_data("history") or [], today
                 ) >= self._max_daily_bets:
-                    self._notify_daily_limit_stop(
+                    self._try_notify(
+                        self._notify_daily_limit_stop,
                         "bets",
                         self._count_bets_on(self.get_data("history") or [], today),
                         self._max_daily_bets,
@@ -2125,8 +2198,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     time.sleep(wait_s)
                 ok_bonus, low_msg = self._bonus_allows_bet(int(amount))
                 if not ok_bonus:
-                    self._notify_bonus_insufficient(
-                        self._current_bonus() or 0.0, int(amount)
+                    self._try_notify(
+                        self._notify_bonus_insufficient,
+                        self._current_bonus() or 0.0,
+                        int(amount),
                     )
                     if acted:
                         return "；".join(acted) + f"；{low_msg}"
@@ -2154,10 +2229,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     self._append_history(record)
                     self._consume_bonus(int(amount))
                     acted.append(f"{bet_type} {amount} @#{topic['topic_id']}")
-                    self._notify_bet_success(record)
                     # 发帖后对账：论坛实际下了几笔同类型注就记几笔，
                     # 弥补超时重试造成的漏记（补记 mode=reconcile，不动倍投链）
                     self._reconcile_posted_bets(topic, bet_type, amount, today)
+                    self._try_notify(self._notify_bet_success, record)
                     # 倍投一轮只下一帖
                     if mode == "martingale":
                         break
@@ -2170,7 +2245,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     # 失败分支也对账：超时/状态未确认时帖子可能已实际写入，
                     # 以论坛楼层为准补记，杜绝"扣了钱却没账"。正常真失败时论坛无楼层，对账自动跳过。
                     self._reconcile_posted_bets(topic, bet_type, amount, today)
-                    self._notify_bet_failure(topic["topic_id"], f"{bet_type}: {msg}")
+                    self._try_notify(
+                        self._notify_bet_failure, topic["topic_id"], f"{bet_type}: {msg}"
+                    )
                     # 失败则不再继续同帖后续类型，避免间隔后仍撞限制
                     break
             if mode == "martingale" and acted:
@@ -2252,7 +2329,14 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         if not self._site_id:
             return False, "未匹配到天空站点，请在站点管理中添加天空（hdsky.me）并配置 Cookie"
         sites = self._list_hdsky_sites()
-        site = next((s for s in sites if int(s.get("id")) == int(self._site_id)), None)
+        site = next(
+            (
+                s for s in sites
+                if isinstance(s, dict)
+                and self._normalize_site_id(s.get("id")) == self._site_id
+            ),
+            None,
+        )
         if not site:
             # 兜底：直接 SiteOper
             try:
@@ -2314,24 +2398,34 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._last_get_reason = ""
         last_status: Any = None
         for attempt in range(3):
-            res = RequestUtils(
-                cookies=self._cookie,
-                proxies=self._proxies(),
-                timeout=20,
-                headers=headers,
-            ).get_res(url=url)
-            if res is not None and res.status_code == 200:
-                text = res.text or ""
-                logger.debug(f"{self.LOG_TAG}GET <= {url} status=200 bytes={len(text)}")
-                if "该页面必须在登录后才能访问" in text or "<title>HDSky :: 登录" in text:
-                    self._last_get_reason = "cookie_invalid"
-                    logger.error(f"{self.LOG_TAG}站点 Cookie 已失效，请到站点管理更新天空 Cookie")
-                    return None
-                self._last_referer = url
-                return text
             try:
-                last_status = int(getattr(res, "status_code", None))
-            except (TypeError, ValueError):
+                res = RequestUtils(
+                    cookies=self._cookie,
+                    proxies=self._proxies(),
+                    timeout=20,
+                    headers=headers,
+                ).get_res(url=url)
+            except Exception as e:  # noqa: BLE001  网络库异常按网络失败处理，不中断任务
+                logger.debug(f"{self.LOG_TAG}GET 请求异常 {url}: {e}")
+                res = None
+            if res is not None:
+                try:
+                    status: Any = int(getattr(res, "status_code", None))
+                except (TypeError, ValueError):
+                    status = None
+                if status == 200:
+                    text = getattr(res, "text", None) or ""
+                    logger.debug(f"{self.LOG_TAG}GET <= {url} status=200 bytes={len(text)}")
+                    if "该页面必须在登录后才能访问" in text or "<title>HDSky :: 登录" in text:
+                        self._last_get_reason = "cookie_invalid"
+                        logger.error(
+                            f"{self.LOG_TAG}站点 Cookie 已失效，请到站点管理更新天空 Cookie"
+                        )
+                        return None
+                    self._last_referer = url
+                    return text
+                last_status = status
+            else:
                 last_status = None
             # 4xx（除 408/425/429 等可重试状态）无重试意义
             if last_status is not None and 400 <= last_status < 500 and last_status not in (408, 425, 429):
@@ -2357,23 +2451,30 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         else:
             preview = str(data)[:80]
         logger.debug(f"{self.LOG_TAG}POST => {url} body={preview}")
-        res = RequestUtils(
-            cookies=self._cookie,
-            proxies=self._proxies(),
-            timeout=30,
-            headers=headers,
-        ).post_res(url=url, data=data)
-        if not res:
+        try:
+            res = RequestUtils(
+                cookies=self._cookie,
+                proxies=self._proxies(),
+                timeout=30,
+                headers=headers,
+            ).post_res(url=url, data=data)
+        except Exception as e:  # noqa: BLE001  网络库异常不向上抛，按无响应处理
+            self._last_post_error = f"请求异常: {e}"
+            logger.warning(f"{self.LOG_TAG}POST 请求异常 {url}: {e}")
+            return None
+        if res is None:
+            # 注意：requests 的 4xx/5xx 响应为假值，不能用 `if not res`，否则会误报“无响应”
             self._last_post_error = "无响应"
             logger.warning(f"{self.LOG_TAG}POST 无响应 {url}")
             return None
-        if res.status_code != 200:
-            self._last_post_error = f"HTTP {res.status_code}"
-            logger.warning(f"{self.LOG_TAG}POST 异常状态 {url}: {res.status_code}")
+        status = getattr(res, "status_code", None)
+        if status != 200:
+            self._last_post_error = f"HTTP {status}"
+            logger.warning(f"{self.LOG_TAG}POST 异常状态 {url}: {status}")
             return None
         self._last_post_error = ""
-        text = res.text or ""
-        logger.debug(f"{self.LOG_TAG}POST <= {url} status={res.status_code} bytes={len(text)}")
+        text = getattr(res, "text", None) or ""
+        logger.debug(f"{self.LOG_TAG}POST <= {url} status={status} bytes={len(text)}")
         self._last_referer = url
         return text
 
@@ -2618,7 +2719,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             )
         return results
 
-    def _fetch_topic_detail(self, topic_id: str, max_pages: int = 5) -> Optional[Dict[str, Any]]:
+    def _fetch_topic_detail(
+        self, topic_id: str, max_pages: int = 5, latest: bool = False
+    ) -> Optional[Dict[str, Any]]:
         first = self._get(
             f"/forums.php?action=viewtopic&forumid={self.FORUM_ID}&topicid={topic_id}"
         )
@@ -2631,19 +2734,28 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         result = tm.group(2) if tm else None
         dice = tm.group(3) if tm else None
         locked = ("锁定" in title) or bool(result) or ("compose" not in first)
-        pages = self._topic_page_count(first)
-        pages = min(pages, max_pages)
+        total_pages = max(1, self._topic_page_count(first))
+        max_pages = max(1, int(max_pages))
+        if latest and total_pages > max_pages:
+            # 最新回复在末页：保留首页（标题/锁态）并读取末尾 max_pages-1 页
+            keep_tail = max_pages - 1
+            page_ids = [0] + list(range(total_pages - keep_tail, total_pages))
+        else:
+            page_ids = list(range(0, min(total_pages, max_pages)))
         logger.debug(
             f"{self.LOG_TAG}主题#{topic_id} title={title[:60]} result={result} "
-            f"locked={locked} pages={pages} username={self._username}"
+            f"locked={locked} pages={len(page_ids)}/{total_pages} username={self._username}"
         )
         html_all = first
-        for page in range(1, pages):
+        complete = True
+        for page in page_ids[1:]:
             more = self._get(
                 f"/forums.php?action=viewtopic&forumid={self.FORUM_ID}&topicid={topic_id}&page={page}"
             )
-            if more:
-                html_all += more
+            if not more:
+                complete = False
+                continue
+            html_all += more
 
         self_bets: List[Dict[str, Any]] = []
         got_ticket = False
@@ -2689,7 +2801,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "self_bets": self_bets,
             "got_ticket": got_ticket,
             "profit": profit_total,
-            "pages": pages,
+            "pages": len(page_ids),
+            "total_pages": total_pages,
+            "complete": complete,
         }
 
     @staticmethod
@@ -2764,7 +2878,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         None=无法确认（网络/CDN 异常、取不到页面）。仅 False 才允许重试。
         """
         try:
-            detail = self._fetch_topic_detail(topic_id, max_pages=5)
+            detail = self._fetch_topic_detail(topic_id, max_pages=5, latest=True)
         except Exception as e:
             logger.debug(f"{self.LOG_TAG}复查下注状态异常: {e}")
             return None
@@ -2777,6 +2891,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 return True
         if detail.get("self_bet") and detail["self_bet"].get("bet_type") == bet_type:
             return True
+        if not detail.get("complete", True):
+            # 末页读取失败/不完整：无法确认是否已写入，判为不确定，绝不重试
+            logger.warning(f"{self.LOG_TAG}复查分页读取不完整，判为不确定 #{topic_id}")
+            return None
         return False
 
     def _post_bet(
@@ -2845,9 +2963,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 return False, f"请求失败（{reason}）"
         if "该页面必须在登录后才能访问" in html:
             return False, "Cookie 失效"
-        # 成功后通常会跳回主题；再读一次确认对应类型是否出现
+        # 成功后通常会跳回主题；再读一次确认对应类型是否出现（最新回复在末页）
         self._human_pause(0.5, 1.5)
-        detail = self._fetch_topic_detail(topic_id, max_pages=2)
+        try:
+            detail = self._fetch_topic_detail(topic_id, max_pages=2, latest=True)
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"{self.LOG_TAG}发帖后确认详情读取异常 #{topic_id}: {e}")
+            detail = None
         if detail:
             for sb in detail.get("self_bets") or []:
                 if sb.get("bet_type") == bet_type:
@@ -3135,6 +3257,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         amount = self._clamp_amount(amount)
         # 静态封顶兜底：当前档位超出 max_level 时，回基础注额重开
         eff_cap = self._effective_max_level()
+        dirty = False
         if eff_cap is not None:
             lvl_now = int(state.get("loss_streak") or 0) + 1
             if lvl_now > int(eff_cap):
@@ -3144,8 +3267,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 )
                 amount = self._clamp_amount(self._bet_amount)
                 state["loss_streak"] = 0
+                dirty = True
         # 持久化，便于详情页展示
         if state.get("side") != side or state.get("amount") != amount:
+            dirty = True
+        if dirty:
             state.update({
                 "date": self._today_str(),
                 "side": side,
@@ -3516,11 +3642,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
         def _read_floors():
             try:
-                d = self._fetch_topic_detail(topic_id, max_pages=5)
+                d = self._fetch_topic_detail(topic_id, max_pages=5, latest=True)
             except Exception as e:
                 logger.debug(f"{self.LOG_TAG}对账读取主题失败 #{topic_id}: {e}")
                 return None, []
-            if not d:
+            if not d or not d.get("complete", True):
                 return None, []
             fl = [
                 sb for sb in (d.get("self_bets") or [])
@@ -3685,7 +3811,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     if not sibling_has_ticket:
                         item["got_ticket"] = True
                         day = item.get("date") or self._today_str()
-                        tickets_by_day[day] = int(tickets_by_day.get(day, 0)) + 1
+                        tickets_by_day[day] = int(tickets_by_day.get(day, 0) or 0) + 1
                         changed = True
 
             # 已开奖但评分未刷出 / 翻页未找到楼层：用本地下注记录 + 开奖类型兜底
@@ -3715,7 +3841,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
 
             if (was_pending or need_notify) and item.get("profit") is not None:
                 if not item.get("settle_notified"):
-                    newly_settled.append(dict(item))
+                    newly_settled.append(item)
                     item["settle_notified"] = True
                     changed = True
 
@@ -3723,9 +3849,23 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             self.save_data("history", history)
             self.save_data("tickets_by_day", tickets_by_day)
         logger.info(f"{self.LOG_TAG}同步完成，新结算通知 {len(newly_settled)} 条")
+        flags_dirty = False
         for item in newly_settled:
-            self._update_martingale_after_settle(item)
-            self._notify_settlement(item)
+            if (item.get("mode") or "").lower() == "martingale" and not item.get("mg_applied"):
+                try:
+                    self._update_martingale_after_settle(item)
+                    item["mg_applied"] = True
+                    flags_dirty = True
+                except Exception as e:  # noqa: BLE001
+                    logger.error(
+                        f"{self.LOG_TAG}结算后推进倍投链失败，下轮自动重试: {e}"
+                    )
+                    item["settle_notified"] = False
+                    flags_dirty = True
+                    continue
+            self._try_notify(self._notify_settlement, item)
+        if flags_dirty:
+            self.save_data("history", history)
 
     def _refresh_today_tickets(self):
         """按自然天统计自己评论中的观影券次数。"""
@@ -3954,7 +4094,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _clamp_amount(value: Any) -> int:
         try:
             amount = int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             amount = 100
         return max(100, min(100000, amount))
 
@@ -3962,7 +4102,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     def _clamp_interval(cls, value: Any) -> int:
         try:
             n = int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             n = 30
         return max(0, min(600, n))
 
@@ -3994,7 +4134,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         try:
             n = int(value)
             return n if n > 0 else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @staticmethod
