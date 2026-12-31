@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.13"
+    plugin_version = "3.0.14"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1161,7 +1161,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return page_blocks
 
     def _build_draw_history_card(self, draw_history: List[dict]) -> dict:
-        """最近 100 局开奖格子（自适应网格，铺满卡片宽度）。"""
+        """最近 100 局开奖格子（20 列 × 5 行固定网格，完整对齐铺满卡片宽度）。"""
         # 存的是新→旧，展示时左→右、上→下为旧→新更易读走势
         items = list(reversed(draw_history[:100]))
         color_map = {
@@ -1193,11 +1193,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                         "component": "div",
                         "props": {
                             "style": (
-                                f"width: 100%; aspect-ratio: 1 / 1; min-height: 36px; "
+                                f"width: 100%; aspect-ratio: 1 / 1; min-height: 30px; "
                                 f"border-radius: 6px; background-color: {bg}; "
                                 f"color: {fg}; display: flex; flex-direction: column; "
                                 f"align-items: center; justify-content: center; "
-                                f"line-height: 1.05;"
+                                f"line-height: 1.05; overflow: hidden;"
                             ),
                             "title": (
                                 f"#{entry.get('topic_id', '')} "
@@ -1209,7 +1209,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 "component": "div",
                                 "props": {
                                     "style": (
-                                        "font-size: 0.62rem; line-height: 1; "
+                                        "font-size: 0.55rem; line-height: 1; "
                                         "opacity: 0.65;"
                                     )
                                 },
@@ -1219,7 +1219,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 "component": "div",
                                 "props": {
                                     "class": "font-weight-bold",
-                                    "style": "font-size: 0.9rem; line-height: 1.1;",
+                                    "style": "font-size: 0.78rem; line-height: 1.05;",
                                 },
                                 "text": short,
                             },
@@ -1232,7 +1232,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     "props": {
                         "style": (
                             "display: grid; "
-                            "grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); "
+                            "grid-template-columns: repeat(20, minmax(0, 1fr)); "
                             "gap: 4px;"
                         )
                     },
