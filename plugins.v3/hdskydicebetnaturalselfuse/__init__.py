@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.3"
+    plugin_version = "3.0.4"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -326,13 +326,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 },
             }
         form_content = [
-            # 顶部开关：三个开关同一行且不挂常驻提示，避免提示文字挤在单列下方造成整行错位
+            # 顶部：三个开关与通知范围提示同一行（开关各 md=2，提示 md=6），不另起提示行
             {
                 "component": "VRow",
                 "content": [
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 4},
+                        "props": {"cols": 12, "md": 2},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -346,7 +346,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 4},
+                        "props": {"cols": 12, "md": 2},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -360,7 +360,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 4},
+                        "props": {"cols": 12, "md": 2},
                         "content": [
                             {
                                 "component": "VSwitch",
@@ -372,14 +372,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                             }
                         ],
                     },
-                ],
-            },
-            {
-                "component": "VRow",
-                "content": [
                     {
                         "component": "VCol",
-                        "props": {"cols": 12},
+                        "props": {"cols": 12, "md": 6},
                         "content": [
                             {
                                 "component": "VAlert",
@@ -387,11 +382,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                     "type": "info",
                                     "variant": "tonal",
                                     "density": "compact",
-                                    "text": "🔔 通知范围：下注成功/失败、开奖盈亏、达每日次数或观影券上限、本轮止损重置、手动中止今日投注、魔力不足时推送。",
+                                    "text": "🔔 通知：下注成败、开奖盈亏、达上限停止、本轮止损重置、手动中止今日投注、魔力不足时推送。",
                                 },
                             }
                         ],
-                    }
+                    },
                 ],
             },
             # 手动中止：开关与说明分行，长提示不再与开关同列挤压
