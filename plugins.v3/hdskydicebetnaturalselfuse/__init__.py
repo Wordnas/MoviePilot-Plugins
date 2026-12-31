@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.14"
+    plugin_version = "3.0.15"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1209,8 +1209,8 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 "component": "div",
                                 "props": {
                                     "style": (
-                                        "font-size: 0.55rem; line-height: 1; "
-                                        "opacity: 0.65;"
+                                        "font-size: clamp(8px, 0.95cqw, 12px); "
+                                        "line-height: 1; opacity: 0.7;"
                                     )
                                 },
                                 "text": str(seq),
@@ -1219,7 +1219,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                 "component": "div",
                                 "props": {
                                     "class": "font-weight-bold",
-                                    "style": "font-size: 0.78rem; line-height: 1.05;",
+                                    "style": (
+                                        "font-size: clamp(11px, 1.55cqw, 19px); "
+                                        "line-height: 1; margin-top: clamp(1px, 0.25cqw, 3px);"
+                                    ),
                                 },
                                 "text": short,
                             },
@@ -1228,13 +1231,23 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 )
             grid_rows.append(
                 {
+                    "component": "style",
+                    "text": (
+                        "@media (max-width: 640px){.hdsky-draw-grid{"
+                        "grid-template-columns:repeat(10,minmax(0,1fr))!important;}}"
+                    ),
+                }
+            )
+            grid_rows.append(
+                {
                     "component": "div",
                     "props": {
+                        "class": "hdsky-draw-grid",
                         "style": (
-                            "display: grid; "
+                            "display: grid; container-type: inline-size; "
                             "grid-template-columns: repeat(20, minmax(0, 1fr)); "
                             "gap: 4px;"
-                        )
+                        ),
                     },
                     "content": cells,
                 }
