@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：抖动调度、开奖时间窗、进帖停顿、假浏览；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.1"
+    plugin_version = "3.0.2"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -3134,9 +3134,13 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 )
                 return []
             side = decided
-        amount = state.get("amount")
-        if amount is None:
+        if streak_now <= 0:
+            # 新开一轮：起点恒为配置的基础注额，避免改配置后沿用状态里残留的旧金额
             amount = self._bet_amount
+        else:
+            amount = state.get("amount")
+            if amount is None:
+                amount = self._bet_amount
         amount = self._clamp_amount(amount)
         # 静态封顶兜底：当前档位超出 max_level 时，回基础注额重开
         eff_cap = self._effective_max_level()
@@ -3144,7 +3148,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             lvl_now = int(state.get("loss_streak") or 0) + 1
             if lvl_now > int(eff_cap):
                 logger.info(
-                    f"{self.LOG_TAG}比例上限兜底：当前第 {lvl_now} 档 {amount} 超出有效封顶 "
+                    f"{self.LOG_TAG}封顶兜底：当前第 {lvl_now} 档 {amount} 超出封顶 "
                     f"{eff_cap} 档，回基础注额 {self._bet_amount} 重开"
                 )
                 amount = self._clamp_amount(self._bet_amount)
