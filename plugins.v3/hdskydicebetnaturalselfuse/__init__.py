@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.10"
+    plugin_version = "3.0.11"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -839,10 +839,11 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         h24 = self._last24h_stats(history)
 
         def pl_color(v: float) -> str:
+            # 红涨绿跌（A 股习惯，与用户约定一致）：盈利红、亏损绿
             if v > 0:
-                return "success"
+                return "red"
             if v < 0:
-                return "error"
+                return "green"
             return "secondary"
 
         mode_map = {
@@ -856,10 +857,10 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 status_text, status_color = "待结算", "warning"
                 profit_text = "—"
             elif int(profit) > 0:
-                status_text, status_color = "盈利", "success"
+                status_text, status_color = "盈利", "red"
                 profit_text = f"+{int(profit)}"
             elif int(profit) < 0:
-                status_text, status_color = "亏损", "error"
+                status_text, status_color = "亏损", "green"
                 profit_text = str(int(profit))
             else:
                 status_text, status_color = "持平", "secondary"
@@ -1606,9 +1607,12 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             last_v = points[-1][1]
             diff = last_v - first_v
             pct = (diff / first_v * 100) if first_v else 0.0
-            up = diff >= 0
-            delta_color = "#4caf50" if up else "#ef5350"
-            delta_bg = "rgba(76,175,80,.16)" if up else "rgba(239,83,80,.16)"
+            if diff > 0:  # 红涨绿跌
+                delta_color, delta_bg = "#ef5350", "rgba(239,83,80,.16)"
+            elif diff < 0:
+                delta_color, delta_bg = "#4caf50", "rgba(76,175,80,.16)"
+            else:
+                delta_color, delta_bg = "#8f9bb8", "rgba(143,155,184,.16)"
             delta_txt = f"{diff:+,.1f}" if abs(diff) < 1000 else f"{diff:+,.0f}"
             meta = (
                 f'<span>起点 <b style="color:#e8edf7">{self._fmt_magic(first_v)}</b></span>'
