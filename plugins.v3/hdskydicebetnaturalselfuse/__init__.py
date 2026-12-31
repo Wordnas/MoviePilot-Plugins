@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：本地规则方向、档位封顶与冷却、开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.12"
+    plugin_version = "3.0.13"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -1161,10 +1161,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return page_blocks
 
     def _build_draw_history_card(self, draw_history: List[dict]) -> dict:
-        """最近 50 局开奖格子（样式对齐蜂巢签到日历）。"""
+        """最近 100 局开奖格子（自适应网格，铺满卡片宽度）。"""
         # 存的是新→旧，展示时左→右、上→下为旧→新更易读走势
-        items = list(reversed(draw_history[:50]))
-        cols = 10
+        items = list(reversed(draw_history[:100]))
         color_map = {
             "大": ("rgba(76, 175, 80, 0.18)", "#2E7D32"),
             "小": ("rgba(33, 150, 243, 0.18)", "#1565C0"),
@@ -1181,73 +1180,65 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 }
             )
         else:
-            for i in range(0, len(items), cols):
-                chunk = items[i : i + cols]
-                cells = []
-                for idx, entry in enumerate(chunk):
-                    result = str(entry.get("result") or "?")
-                    short = {"大": "大", "小": "小", "顺子": "顺", "豹子": "豹"}.get(
-                        result, result[:1]
-                    )
-                    bg, fg = color_map.get(result, ("rgba(158,158,158,0.12)", "#616161"))
-                    seq = i + idx + 1
-                    cells.append(
-                        {
-                            "component": "div",
-                            "props": {
-                                "class": "d-flex justify-center align-center",
-                                "style": f"width: {100 / cols}%;",
-                            },
-                            "content": [
-                                {
-                                    "component": "div",
-                                    "props": {
-                                        "class": "d-flex flex-column justify-center align-center",
-                                        "style": (
-                                            f"width: 36px; height: 36px; border-radius: 6px; "
-                                            f"background-color: {bg}; color: {fg}; margin: 2px;"
-                                        ),
-                                        "title": (
-                                            f"#{entry.get('topic_id', '')} "
-                                            f"{entry.get('draw_time') or ''} {result}"
-                                        ),
-                                    },
-                                    "content": [
-                                        {
-                                            "component": "div",
-                                            "props": {
-                                                "style": "font-size: 0.6rem; line-height: 1; opacity: 0.65;"
-                                            },
-                                            "text": str(seq),
-                                        },
-                                        {
-                                            "component": "div",
-                                            "props": {
-                                                "class": "font-weight-bold",
-                                                "style": "font-size: 0.85rem; line-height: 1.1;",
-                                            },
-                                            "text": short,
-                                        },
-                                    ],
-                                }
-                            ],
-                        }
-                    )
-                # 末行补空位对齐
-                while len(cells) < cols:
-                    cells.append(
-                        {
-                            "component": "div",
-                            "props": {"style": f"width: {100 / cols}%; height: 40px;"},
-                        }
-                    )
-                grid_rows.append(
+            cells = []
+            for idx, entry in enumerate(items):
+                result = str(entry.get("result") or "?")
+                short = {"大": "大", "小": "小", "顺子": "顺", "豹子": "豹"}.get(
+                    result, result[:1]
+                )
+                bg, fg = color_map.get(result, ("rgba(158,158,158,0.12)", "#616161"))
+                seq = idx + 1
+                cells.append(
                     {
                         "component": "div",
-                        "props": {"class": "d-flex justify-space-between mb-1"},
-                        "content": cells,
+                        "props": {
+                            "style": (
+                                f"width: 100%; aspect-ratio: 1 / 1; min-height: 36px; "
+                                f"border-radius: 6px; background-color: {bg}; "
+                                f"color: {fg}; display: flex; flex-direction: column; "
+                                f"align-items: center; justify-content: center; "
+                                f"line-height: 1.05;"
+                            ),
+                            "title": (
+                                f"#{entry.get('topic_id', '')} "
+                                f"{entry.get('draw_time') or ''} {result}"
+                            ),
+                        },
+                        "content": [
+                            {
+                                "component": "div",
+                                "props": {
+                                    "style": (
+                                        "font-size: 0.62rem; line-height: 1; "
+                                        "opacity: 0.65;"
+                                    )
+                                },
+                                "text": str(seq),
+                            },
+                            {
+                                "component": "div",
+                                "props": {
+                                    "class": "font-weight-bold",
+                                    "style": "font-size: 0.9rem; line-height: 1.1;",
+                                },
+                                "text": short,
+                            },
+                        ],
                     }
                 )
+            grid_rows.append(
+                {
+                    "component": "div",
+                    "props": {
+                        "style": (
+                            "display: grid; "
+                            "grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); "
+                            "gap: 4px;"
+                        )
+                    },
+                    "content": cells,
+                }
+            )
 
         legend = {
             "component": "div",
@@ -1321,7 +1312,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "content": [
                 {
                     "component": "VCol",
-                    "props": {"cols": 12, "md": 6},
+                    "props": {"cols": 12},
                     "content": [
                         {
                             "component": "VCard",
@@ -1344,7 +1335,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                         },
                                         {
                                             "component": "span",
-                                            "text": f"开奖历史（最近 {len(items)} / 50 局）",
+                                            "text": f"开奖历史（最近 {len(items)} / 100 局）",
                                         },
                                     ],
                                 },
@@ -3088,7 +3079,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self, recent_topics: List[Dict[str, Any]], limit: Optional[int] = None
     ) -> List[Dict[str, Any]]:
         """收集最近已开奖条目（论坛列表顺序≈新→旧）。"""
-        limit = limit or 50
+        limit = limit or 100
         entries: List[Dict[str, Any]] = []
         seen_topics = set()
         for t in recent_topics:
@@ -3125,9 +3116,30 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         return [e["result"] for e in self._collect_result_entries(recent_topics)]
 
     def _refresh_draw_history(self, recent_topics: List[Dict[str, Any]]):
-        entries = self._collect_result_entries(recent_topics, limit=50)
+        """刷新开奖历史缓存：固定保留最近 100 局（抓取不足时用旧缓存补齐）。"""
+        entries = self._collect_result_entries(recent_topics, limit=100)
+        if len(entries) < 100:
+            seen = {e.get("topic_id") for e in entries}
+            old = self.get_data("draw_history") or []
+            if isinstance(old, list):
+                for e in old:
+                    if not isinstance(e, dict):
+                        continue
+                    tid = e.get("topic_id")
+                    if not tid or not e.get("result") or tid in seen:
+                        continue
+                    seen.add(tid)
+                    entries.append(
+                        {
+                            "topic_id": tid,
+                            "result": e.get("result"),
+                            "draw_time": e.get("draw_time") or "",
+                        }
+                    )
+                    if len(entries) >= 100:
+                        break
         if entries:
-            self.save_data("draw_history", entries)
+            self.save_data("draw_history", entries[:100])
 
     # ------------------------------------------------------------------ #
     # 倍投
