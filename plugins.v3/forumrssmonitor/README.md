@@ -3,7 +3,7 @@
 - 原作者：jiangbkvir, bfjy（原仓库：`https://github.com/jiangbkvir/MoviePilot-Plugins`）
 - 自用版改造：Wordnas（本仓库：`https://github.com/Wordnas/MoviePilot-Plugins`）
 - 插件 ID：`ForumRssMonitor`
-- 当前版本：`3.0.2`
+- 当前版本：`3.0.3`
 
 ## 功能
 

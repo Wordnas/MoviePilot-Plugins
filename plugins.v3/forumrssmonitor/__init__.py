@@ -23,8 +23,8 @@ urllib3.disable_warnings(InsecureRequestWarning)
 class ForumRssMonitor(_PluginBase):
     plugin_name = "论坛动态监控·自用版"
     plugin_desc = "监控论坛 RSS/Atom 动态和蜂巢(fengchao.chat) API，默认推送最近 24 小时内的新帖。"
-    plugin_icon = "Moviepilot_A.png"
-    plugin_version = "3.0.2"
+    plugin_icon = "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/forumrssmonitor.png"
+    plugin_version = "3.0.3"
     plugin_author = "jiangbkvir,bfjy,Wordnas"
     author_url = "https://github.com/Wordnas/MoviePilot-Plugins"
     plugin_config_prefix = "forumrssmonitor_"
