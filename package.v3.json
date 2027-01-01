@@ -70,13 +70,14 @@
     "name": "论坛动态监控·自用版",
     "description": "监控论坛 RSS/Atom 动态和蜂巢(fengchao.chat) API，默认推送最近 24 小时内的新帖。（自用版）",
     "labels": "站点,通知",
-    "version": "3.0.3",
+    "version": "3.0.4",
     "icon": "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/forumrssmonitor.png",
     "author": "jiangbkvir,bfjy,Wordnas",
     "level": 1,
     "system_version": ">=3.0.0",
     "plugin_readme": "https://github.com/Wordnas/MoviePilot-Plugins/blob/main/plugins.v3/forumrssmonitor/README.md",
     "history": {
+      "3.0.4": "本次更新：\n- 解决了一些已知问题。",
       "3.0.3": "本次更新：\n- 解决了一些已知问题。",
       "3.0.2": "本次更新：\n- 解决了一些已知问题。",
       "3.0.1": "本次更新：\n- 解决了一些已知问题。"

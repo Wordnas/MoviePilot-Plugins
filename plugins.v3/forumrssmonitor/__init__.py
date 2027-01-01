@@ -24,7 +24,7 @@ class ForumRssMonitor(_PluginBase):
     plugin_name = "论坛动态监控·自用版"
     plugin_desc = "监控论坛 RSS/Atom 动态和蜂巢(fengchao.chat) API，默认推送最近 24 小时内的新帖。"
     plugin_icon = "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/forumrssmonitor.png"
-    plugin_version = "3.0.3"
+    plugin_version = "3.0.4"
     plugin_author = "jiangbkvir,bfjy,Wordnas"
     author_url = "https://github.com/Wordnas/MoviePilot-Plugins"
     plugin_config_prefix = "forumrssmonitor_"
@@ -49,7 +49,6 @@ class ForumRssMonitor(_PluginBase):
     _keywords = DEFAULT_KEYWORDS
     _pting_enabled = False
     _pting_cookie = ""
-    _pting_csrf_token = ""
     _pting_base_url = DEFAULT_PTING_BASE_URL
     _clear_cache = False
     _lock = threading.Lock()
@@ -66,15 +65,13 @@ class ForumRssMonitor(_PluginBase):
         self._keywords = str(config.get("keywords", self.DEFAULT_KEYWORDS) or "").strip()
         self._pting_enabled = bool(config.get("pting_enabled", False))
         self._pting_cookie = str(config.get("pting_cookie") or "").strip()
-        self._pting_csrf_token = str(config.get("pting_csrf_token") or "").strip()
         self._pting_base_url = str(config.get("pting_base_url") or self.DEFAULT_PTING_BASE_URL).strip()
         self._clear_cache = bool(config.get("clear_cache", False))
         logger.info(
             f"论坛动态监控初始化完成：enabled={self._enabled}, interval={self._interval}, "
             f"notify={self._notify}, recent_hours={self._recent_hours}, "
             f"cookie={'已配置' if self._cookie else '未配置'}, feed_count={len(self.__rss_url_list())}, "
-            f"pting_enabled={self._pting_enabled}, pting_cookie={'已配置' if self._pting_cookie else '未配置'}, "
-            f"pting_csrf_token={'已配置' if self._pting_csrf_token else '未配置'}"
+            f"pting_enabled={self._pting_enabled}, pting_cookie={'已配置' if self._pting_cookie else '未配置'}"
         )
         if self._clear_cache:
             self._clear_cache = False
@@ -90,7 +87,6 @@ class ForumRssMonitor(_PluginBase):
                 "keywords": self._keywords,
                 "pting_enabled": self._pting_enabled,
                 "pting_cookie": self._pting_cookie,
-                "pting_csrf_token": self._pting_csrf_token,
                 "pting_base_url": self._pting_base_url
             })
             logger.info("收到配置页清除缓冲请求，先清除再执行")
@@ -109,7 +105,6 @@ class ForumRssMonitor(_PluginBase):
                 "keywords": self._keywords,
                 "pting_enabled": self._pting_enabled,
                 "pting_cookie": self._pting_cookie,
-                "pting_csrf_token": self._pting_csrf_token,
                 "pting_base_url": self._pting_base_url
             })
             logger.info("收到配置页立即运行请求，后台启动 RSS 检查任务")
@@ -363,33 +358,13 @@ class ForumRssMonitor(_PluginBase):
                         ]
                     },
                     {
-                        "component": "VRow",
-                        "content": [
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12},
-                                "content": [
-                                    {
-                                        "component": "VTextField",
-                                        "props": {
-                                            "model": "pting_csrf_token",
-                                            "label": "CSRF Token",
-                                            "placeholder": "从请求头 X-CSRF-Token 中获取",
-                                            "hint": "可选：新版蜂巢(fengchao.chat)不需要，仅旧版 Flarum 站点使用"
-                                        }
-                                    }
-                                ]
-                            }
-                        ]
-                    },
-                    {
                         "component": "VAlert",
                         "props": {
                             "type": "info",
                             "variant": "tonal",
                             "class": "mt-2"
                         },
-                        "text": "获取方式：登录 fengchao.chat -> F12 -> Network -> 点击任意 api 请求 -> 复制 Request Headers 中的 Cookie（新版蜂巢无需 X-CSRF-Token）。保存配置后点击「立即运行一次」验证连接。"
+                        "text": "获取方式：登录 fengchao.chat -> F12 -> Network -> 点击任意 api 请求 -> 复制 Request Headers 中的 Cookie。保存配置后点击「立即运行一次」验证连接。"
                     }
                 ]
             }
@@ -405,7 +380,6 @@ class ForumRssMonitor(_PluginBase):
             "keywords": self._keywords,
             "pting_enabled": self._pting_enabled,
             "pting_cookie": self._pting_cookie,
-            "pting_csrf_token": self._pting_csrf_token,
             "pting_base_url": self._pting_base_url or self.DEFAULT_PTING_BASE_URL
         }
 
@@ -450,7 +424,6 @@ class ForumRssMonitor(_PluginBase):
                                 "content": [
                                     self.__info_col("启用状态", "已启用" if self._pting_enabled else "未启用"),
                                     self.__info_col("Cookie", "已配置" if self._pting_cookie else "未配置"),
-                                    self.__info_col("CSRF Token", "已配置" if self._pting_csrf_token else "未配置"),
                                     self.__info_col("站点地址", self._pting_base_url or "-")
                                 ]
                             }
@@ -694,8 +667,6 @@ class ForumRssMonitor(_PluginBase):
             "sec-ch-ua-mobile": "?1",
             "sec-ch-ua-platform": '"Android"'
         }
-        if self._pting_csrf_token:
-            headers["X-CSRF-Token"] = self._pting_csrf_token
         if self._pting_cookie:
             headers["Cookie"] = self._pting_cookie
         return headers
@@ -709,8 +680,7 @@ class ForumRssMonitor(_PluginBase):
         params = {"sort": "newest", "page": 1}
         headers = self.__pting_request_headers()
         logger.info(
-            f"请求蜂巢 API：url={url}，cookie={'已配置' if self._pting_cookie else '未配置'}，"
-            f"csrf_token={'已配置' if self._pting_csrf_token else '未配置'}"
+            f"请求蜂巢 API：url={url}，cookie={'已配置' if self._pting_cookie else '未配置'}"
         )
         response = requests.get(
             url,

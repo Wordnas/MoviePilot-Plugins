@@ -3,7 +3,7 @@
 - 原作者：jiangbkvir, bfjy（原仓库：`https://github.com/jiangbkvir/MoviePilot-Plugins`）
 - 自用版改造：Wordnas（本仓库：`https://github.com/Wordnas/MoviePilot-Plugins`）
 - 插件 ID：`ForumRssMonitor`
-- 当前版本：`3.0.3`
+- 当前版本：`3.0.4`
 
 ## 功能
 
@@ -20,7 +20,6 @@
 | `rss_urls` / `cookie` | RSS/Atom 地址列表（一行一个）与登录 Cookie |
 | `keywords` | 可选关键词，逗号或换行分隔；留空则只按时间过滤 |
 | `pting_enabled` / `pting_cookie` | 启用蜂巢监控与蜂巢登录 Cookie |
-| `pting_csrf_token` | 可选；新版蜂巢不需要，仅兼容旧版 Flarum 站点 |
 | `pting_base_url` | 蜂巢站点地址，默认 `https://fengchao.chat` |
 
 ## 获取蜂巢 Cookie
