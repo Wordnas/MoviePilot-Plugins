@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：固定起始侧、未中翻倍、开出换边、本轮止损停注；开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.19"
+    plugin_version = "3.0.20"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -72,7 +72,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     _site_name = ""
     _bet_mode = "martingale"  # 仅保留倍投模式
     _bet_amount = 100
-    _reply_interval = 30
     _max_daily_bets: Optional[int] = None
     _max_daily_tickets: Optional[int] = None
     _stop_loss: Optional[int] = None
@@ -168,7 +167,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
         self._site_id = self._normalize_site_id(config.get("site_id"))
         self._bet_mode = "martingale"  # 固定为倍投模式
         self._bet_amount = self._clamp_amount(self._cfg(config, "bet_amount", 500))
-        self._reply_interval = self._clamp_interval(self._cfg(config, "reply_interval", 30))
         self._max_daily_bets = self._to_optional_int(config.get("max_daily_bets"))
         self._max_daily_tickets = self._to_optional_int(config.get("max_daily_tickets"))
         self._stop_loss = self._to_optional_int(config.get("stop_loss"))
@@ -459,7 +457,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
@@ -478,7 +476,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
@@ -506,7 +504,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
@@ -520,27 +518,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                                                 }
                                                                 }
                                                 ]
-                                },
-                                {
-                                                "component": "VCol",
-                                                "props": {
-                                                                "cols": 12,
-                                                                "md": 3
-                                                },
-                                                "content": [
-                                                                {
-                                                                                "component": "VTextField",
-                                                                                "props": {
-                                                                                                "model": "reply_interval",
-                                                                                                "label": "同帖多注间隔(秒)",
-                                                                                                "type": "number",
-                                                                                                "hint": "仅同帖多注时生效；纯倍投每轮只下一注，此项不生效",
-                                                                                                "persistent-hint": True
-                                                                                }
-                                                                }
-                                                ]
-                                }
-                ]
+                                }                ]
 }, {
                 "component": "VRow",
                 "content": [
@@ -790,7 +768,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             "bet_amount": 500,
             "martingale_start_side": "大",
             "auto_delete_rating_pm": True,
-            "reply_interval": 30,
             "cron": "*/3 * * * *",  # 推荐 */3（贴合开奖节奏）
             "max_daily_bets": "",
             "max_daily_tickets": "",
@@ -1965,7 +1942,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             logger.info(
                 f"{self.LOG_TAG}配置: mode={self._bet_mode} "
                 f"bet_amount={self._bet_amount} "
-                f"interval={self._reply_interval}s "
                 f"window=[{self._bet_before_draw_min},"
                 f"{self._effective_draw_max_min():g}]m "
                 f"martingale_side={self._martingale_start_side} "
@@ -2195,9 +2171,9 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             logger.info(
                 f"{self.LOG_TAG}准备下注 主题#{topic['topic_id']} => "
                 f"{', '.join(f'{t} {a}' for t, a in todo)} "
-                f"(开奖 {topic.get('draw_time')}, 间隔 {self._reply_interval}s)"
+                f"(开奖 {topic.get('draw_time')})"
             )
-            for idx, (bet_type, amount) in enumerate(todo):
+            for bet_type, amount in todo:
                 if self._max_daily_bets is not None and self._count_bets_on(
                     self.get_data("history") or [], today
                 ) >= self._max_daily_bets:
@@ -2213,13 +2189,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                 if stop_before:
                     acted.append(f"{stop_before}，停止下注@#{topic['topic_id']}")
                     break
-                if idx > 0 and self._reply_interval > 0:
-                    wait_s = max(1, int(self._reply_interval))
-                    logger.info(
-                        f"{self.LOG_TAG}同帖多注等待 {wait_s}s "
-                        f"后继续 {bet_type} {amount}"
-                    )
-                    time.sleep(wait_s)
                 ok_bonus, low_msg = self._bonus_allows_bet(int(amount))
                 if not ok_bonus:
                     self._try_notify(
@@ -2272,7 +2241,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                     self._try_notify(
                         self._notify_bet_failure, topic["topic_id"], f"{bet_type}: {msg}"
                     )
-                    # 失败则不再继续同帖后续类型，避免间隔后仍撞限制
+                    # 失败则不再继续同帖后续类型
                     break
             if mode == "martingale" and acted:
                 break
@@ -4029,13 +3998,6 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
             amount = 100
         return max(100, min(100000, amount))
 
-    @classmethod
-    def _clamp_interval(cls, value: Any) -> int:
-        try:
-            n = int(float(value))
-        except (TypeError, ValueError, OverflowError):
-            n = 30
-        return max(0, min(600, n))
 
     @staticmethod
     def _match_self_bet_floor(
