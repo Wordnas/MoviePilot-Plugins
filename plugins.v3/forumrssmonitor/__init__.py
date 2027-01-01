@@ -24,9 +24,9 @@ class ForumRssMonitor(_PluginBase):
     plugin_name = "论坛动态监控·自用版"
     plugin_desc = "监控论坛 RSS/Atom 动态和蜂巢(fengchao.chat) API，默认推送最近 24 小时内的新帖。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "3.0.1"
+    plugin_version = "3.0.2"
     plugin_author = "jiangbkvir,bfjy,Wordnas"
-    author_url = "https://github.com/jiangbkvir/MoviePilot-Plugins"
+    author_url = "https://github.com/Wordnas/MoviePilot-Plugins"
     plugin_config_prefix = "forumrssmonitor_"
     plugin_order = 40
     auth_level = 1
@@ -148,7 +148,7 @@ class ForumRssMonitor(_PluginBase):
         return [
             {
                 "id": "ForumRssMonitor",
-                "name": "论坛动态监控",
+                "name": "论坛动态监控·自用版",
                 "trigger": IntervalTrigger(minutes=max(self._interval, 1)),
                 "func": self.check_feeds,
                 "kwargs": {}
@@ -441,7 +441,7 @@ class ForumRssMonitor(_PluginBase):
                 "component": "VCard",
                 "props": {"variant": "tonal", "class": "mb-4"},
                 "content": [
-                    {"component": "VCardTitle", "text": "蜂巢 (pting.club) 监控状态"},
+                    {"component": "VCardTitle", "text": "蜂巢 (fengchao.chat) 监控状态"},
                     {
                         "component": "VCardText",
                         "content": [
@@ -587,7 +587,7 @@ class ForumRssMonitor(_PluginBase):
                     pting_entries = self.__fetch_pting_discussions()
                     checked_count += 1
                 except Exception as err:
-                    self.__record_error(state, "pting.club", str(err))
+                    self.__record_error(state, "fengchao.chat", str(err))
                     logger.error(f"蜂巢 API 检查失败：错误={err}")
                     pting_entries = []
 
