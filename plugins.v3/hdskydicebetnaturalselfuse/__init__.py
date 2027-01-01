@@ -28,7 +28,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
     plugin_desc = "倍投下注：固定起始侧、未中翻倍、开出换边、本轮止损停注；开奖时间窗、休息时段暂停；支持手动中止当日投注；评分短讯每日清空"
     # 相对文件名：与官方插件一致，走前端本地 ./plugin_icon/
     plugin_icon = "random.png"
-    plugin_version = "3.0.20"
+    plugin_version = "3.0.21"
     plugin_author = "Kuanghom,Wordnas"
     author_url = "https://github.com/Kuanghom/MoviePilot-Plugins"
     plugin_config_prefix = "hdskydicebetnaturalselfuse_"
@@ -547,7 +547,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
@@ -567,7 +567,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
@@ -587,7 +587,7 @@ class HdskyDiceBetNaturalSelfUse(_PluginBase):
                                                 "component": "VCol",
                                                 "props": {
                                                                 "cols": 12,
-                                                                "md": 3
+                                                                "md": 4
                                                 },
                                                 "content": [
                                                                 {
