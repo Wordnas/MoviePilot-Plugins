@@ -24,9 +24,9 @@ class ForumRssMonitor(_PluginBase):
     plugin_name = "论坛动态监控·自用版"
     plugin_desc = "监控论坛 RSS/Atom 动态和蜂巢(fengchao.chat) API，默认推送最近 24 小时内的新帖。"
     plugin_icon = "https://raw.githubusercontent.com/Wordnas/MoviePilot-Plugins/main/icons/forumrssmonitor.png"
-    plugin_version = "3.0.4"
+    plugin_version = "3.0.5"
     plugin_author = "jiangbkvir,bfjy,Wordnas"
-    author_url = "https://github.com/Wordnas/MoviePilot-Plugins"
+    author_url = "https://github.com/jiangbkvir/MoviePilot-Plugins"
     plugin_config_prefix = "forumrssmonitor_"
     plugin_order = 40
     auth_level = 1
